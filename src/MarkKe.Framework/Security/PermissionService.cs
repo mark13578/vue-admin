@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using MarkKe.Common.Abstractions;
 using MarkKe.Common.Constants;
 using MarkKe.Common.Utils;
 using MarkKe.Data;
@@ -51,6 +52,10 @@ public class PermissionService
                                 && r.DelFlag == MarkKeConstants.DelFlagExist
                                 && m.Perms != null && m.Perms != ""
                           select m.Perms!).Distinct().ToListAsync();
+
+        // 其他租戶拿不到平台層級的權限（即使角色被加上了這些選單）
+        if (TenantMenuPolicy.IsRestricted(_db.CurrentTenantId))
+            list = list.Where(x => !TenantMenuPolicy.IsPlatformOnlyPerm(x)).ToList();
 
         foreach (var item in list)
         {

@@ -41,7 +41,7 @@ public class LogAttribute : Attribute, IAsyncActionFilter
 
             var loginUser = context.HttpContext.Items["LoginUser"] as LoginUser;
             var req = context.HttpContext.Request;
-            var paramJson = JsonSerializer.Serialize(context.ActionArguments);
+            var paramJson = MaskSensitive(JsonSerializer.Serialize(context.ActionArguments));
             if (paramJson.Length > 1950) paramJson = paramJson[..1950];
 
             var operLog = new SysOperLog
@@ -72,6 +72,40 @@ public class LogAttribute : Attribute, IAsyncActionFilter
         catch
         {
             // 日誌寫入失敗不影響主業務流程
+        }
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex SensitiveKey =
+        new("pass(word)?|pwd|secret|token", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>操作日誌不可記下密碼：欄位名稱含 password / pwd / secret / token 的值一律改成 ******。</summary>
+    public static string MaskSensitive(string json)
+    {
+        try
+        {
+            var node = System.Text.Json.Nodes.JsonNode.Parse(json);
+            Mask(node);
+            return node?.ToJsonString() ?? json;
+        }
+        catch (JsonException)
+        {
+            return "(參數無法解析，已略過)";   // 寧可不記，也不要記下可能含密碼的原文
+        }
+    }
+
+    private static void Mask(System.Text.Json.Nodes.JsonNode? node)
+    {
+        if (node is System.Text.Json.Nodes.JsonObject obj)
+        {
+            foreach (var key in obj.Select(kv => kv.Key).ToList())
+            {
+                if (SensitiveKey.IsMatch(key) && obj[key] is not null) obj[key] = "******";
+                else Mask(obj[key]);
+            }
+        }
+        else if (node is System.Text.Json.Nodes.JsonArray arr)
+        {
+            foreach (var item in arr) Mask(item);
         }
     }
 }

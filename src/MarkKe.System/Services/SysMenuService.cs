@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using MarkKe.Common.Abstractions;
 using MarkKe.Common.Constants;
 using MarkKe.Common.Exceptions;
 using MarkKe.Common.Utils;
@@ -70,8 +71,15 @@ public class SysMenuService
         if (!string.IsNullOrWhiteSpace(query.Status))
             q = q.Where(m => m.Status == query.Status);
 
-        return await q.OrderBy(m => m.ParentId).ThenBy(m => m.OrderNum).ToListAsync();
+        var list = await q.OrderBy(m => m.ParentId).ThenBy(m => m.OrderNum).ToListAsync();
+        return HideFromRestrictedTenant(list);
     }
+
+    /// <summary>其他租戶看不到、也選不到平台層級的選單（伺服器端權限另有 <see cref="TenantMenuPolicy"/> 把關）。</summary>
+    private List<SysMenu> HideFromRestrictedTenant(List<SysMenu> menus)
+        => TenantMenuPolicy.IsRestricted(_db.CurrentTenantId)
+            ? menus.Where(m => !TenantMenuPolicy.IsPlatformOnly(m.MenuId, m.Perms)).ToList()
+            : menus;
 
     public async Task<List<SysMenu>> SelectMenuTreeByUserIdAsync(long userId)
     {
@@ -97,6 +105,7 @@ public class SysMenuService
                                  && r.DelFlag == MarkKeConstants.DelFlagExist
                            orderby m.ParentId, m.OrderNum
                            select m).Distinct().ToListAsync();
+            menus = HideFromRestrictedTenant(menus);
         }
 
         return BuildMenuTree(menus, 0);

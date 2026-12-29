@@ -16,7 +16,14 @@ export function parseTime(time, pattern) {
     if ((typeof time === 'string') && (/^[0-9]+$/.test(time))) {
       time = parseInt(time)
     } else if (typeof time === 'string') {
-      time = time.replace(new RegExp(/-/gm), '/').replace('T', ' ').replace(new RegExp(/\.[\d]{3}/gm), '')
+      if (/T.*(Z|[+-]\d{2}:?\d{2})$/.test(time)) {
+        // 帶時區的 ISO 時間（如後端輸出的 2026-12-29T03:07:49.5711339Z）：交給瀏覽器轉成本地時間。
+        // 小數秒超過 3 位時部分瀏覽器不接受，先截成 3 位
+        time = time.replace(/(\.\d{3})\d+/, '$1')
+      } else {
+        // 不帶時區：去掉任意位數的小數秒（.NET 會輸出 7 位）再解析
+        time = time.replace(new RegExp(/-/gm), '/').replace('T', ' ').replace(/\.\d+/, '')
+      }
     }
     if ((typeof time === 'number') && (time.toString().length === 10)) {
       time = time * 1000

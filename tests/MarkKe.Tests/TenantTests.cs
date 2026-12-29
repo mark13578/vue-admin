@@ -267,6 +267,10 @@ public class TenantTests : IClassFixture<ApiFactory>, IDisposable
                 }
 #pragma warning restore EF1002
                 await db.Database.ExecuteSqlRawAsync("DROP TABLE \"sys_tenant\"");
+
+                // 舊版沒有「租戶管理」選單（編號 119、1100–1104）
+                await db.Database.ExecuteSqlRawAsync("DELETE FROM sys_role_menu WHERE menu_id = 119 OR menu_id BETWEEN 1100 AND 1104");
+                await db.Database.ExecuteSqlRawAsync("DELETE FROM sys_menu WHERE menu_id = 119 OR menu_id BETWEEN 1100 AND 1104");
             }
 
             // 一般啟動流程：這時資料庫是舊結構，升級後資料不能少
@@ -279,13 +283,18 @@ public class TenantTests : IClassFixture<ApiFactory>, IDisposable
                 Assert.True(await db.SysUsers.IgnoreQueryFilters().AllAsync(u => u.TenantId == TenantConstants.DefaultTenantId));
                 Assert.Equal(TenantConstants.DefaultTenantCode, (await db.SysTenants.SingleAsync()).TenantCode);
                 Assert.NotNull(await db.SysUsers.SingleAsync(u => u.UserName == "admin"));
+
+                // 升級時補上「租戶管理」選單與按鈕，原本能看伺服器監控（平台層級）的角色一併取得
+                Assert.Equal(6, await db.SysMenus.CountAsync(m => m.MenuId == 119 || (m.MenuId >= 1100 && m.MenuId <= 1104)));
+                Assert.Equal(6, await db.SysRoleMenus.CountAsync(rm => rm.RoleId == 2 && (rm.MenuId == 119 || (rm.MenuId >= 1100 && rm.MenuId <= 1104))));
             }
 
-            // 再跑一次不會出錯，也不會重複建立租戶
+            // 再跑一次不會出錯，也不會重複建立租戶或選單
             await using (var db = new MarkKeDbContext(options))
             {
                 await DatabaseSeeder.InitializeAsync(db);
                 Assert.Equal(1, await db.SysTenants.CountAsync());
+                Assert.Equal(6, await db.SysMenus.CountAsync(m => m.MenuId == 119 || (m.MenuId >= 1100 && m.MenuId <= 1104)));
             }
         }
         finally

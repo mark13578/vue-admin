@@ -195,29 +195,58 @@ public static class DatabaseSeeder
     }
 
     private const long HealthMenuId = 118;
+    private const long TenantMenuId = 119;
 
     /// <summary>
-    /// 對「已有資料」的資料庫補上新版新增的項目（目前：系統監控 → 健康狀態）。
-    /// 以選單是否存在判斷；不想看到這個選單請在選單管理「停用」，不要刪除（刪除後下次啟動會再補回來）。
-    /// 補上時比照 Seed：原本就能看到「伺服器監控」的角色也能看到「健康狀態」。
+    /// 對「已有資料」的資料庫補上新版新增的選單：系統監控 → 健康狀態、系統管理 → 租戶管理。
+    /// 以選單是否存在判斷；不想看到的選單請在選單管理「停用」，不要刪除（刪除後下次啟動會再補回來）。
+    /// 補上時，原本就能看到「伺服器監控」（平台層級）的角色一併取得新選單。
     /// </summary>
     private static async Task UpgradeExistingAsync(MarkKeDbContext db, CancellationToken ct)
     {
-        if (await db.SysMenus.AnyAsync(m => m.MenuId == HealthMenuId || m.Perms == "monitor:health:list", ct)) return;
+        await AddMenusIfMissingAsync(db, HealthMenuId, "monitor:health:list", parentId: 2, now => [HealthMenu(now)], ct);
+        await AddMenusIfMissingAsync(db, TenantMenuId, "system:tenant:list", parentId: 1, TenantMenus, ct);
+    }
 
-        // 父層「系統監控」不存在（被刪除或改過）就不補，交給管理員自行處理
-        if (!await db.SysMenus.AnyAsync(m => m.MenuId == 2, ct)) return;
+    private static async Task AddMenusIfMissingAsync(MarkKeDbContext db, long menuId, string perms, long parentId,
+        Func<DateTime, SysMenu[]> build, CancellationToken ct)
+    {
+        if (await db.SysMenus.AnyAsync(m => m.MenuId == menuId || m.Perms == perms, ct)) return;
 
+        // 父層不存在（被刪除或改過）就不補，交給管理員自行處理
+        if (!await db.SysMenus.AnyAsync(m => m.MenuId == parentId, ct)) return;
+
+        var menus = build(DateTime.UtcNow);
         await InsertWithIdentityAsync(db, "sys_menu", async () =>
         {
-            db.SysMenus.Add(HealthMenu(DateTime.UtcNow));
+            db.SysMenus.AddRange(menus);
             await db.SaveChangesAsync(ct);
         }, ct);
 
         var roleIds = await db.SysRoleMenus.Where(rm => rm.MenuId == 112).Select(rm => rm.RoleId).Distinct().ToListAsync(ct);
         foreach (var roleId in roleIds)
-            db.SysRoleMenus.Add(new SysRoleMenu { RoleId = roleId, MenuId = HealthMenuId });
+            foreach (var m in menus)
+                db.SysRoleMenus.Add(new SysRoleMenu { RoleId = roleId, MenuId = m.MenuId });
         await db.SaveChangesAsync(ct);
+    }
+
+    private static SysMenu[] TenantMenus(DateTime now)
+    {
+        SysMenu M(long id, string name, long parent, int order, string path, string? comp, string type, string perms, string icon) => new()
+        {
+            MenuId = id, MenuName = name, ParentId = parent, OrderNum = order, Path = path, Component = comp, Query = "", RouteName = "",
+            IsFrame = 1, IsCache = 0, MenuType = type, Visible = "0", Status = "0", Perms = perms, Icon = icon,
+            CreateBy = "admin", CreateTime = now, Remark = type == "C" ? "不需要請停用，勿刪除" : ""
+        };
+        return
+        [
+            M(TenantMenuId, "租戶管理", 1, 10, "tenant", "system/tenant/index", "C", "system:tenant:list", "international"),
+            M(1100, "租戶查詢", TenantMenuId, 1, "", "", "F", "system:tenant:query", "#"),
+            M(1101, "租戶新增", TenantMenuId, 2, "", "", "F", "system:tenant:add", "#"),
+            M(1102, "租戶修改", TenantMenuId, 3, "", "", "F", "system:tenant:edit", "#"),
+            M(1103, "租戶刪除", TenantMenuId, 4, "", "", "F", "system:tenant:remove", "#"),
+            M(1104, "重設租戶密碼", TenantMenuId, 5, "", "", "F", "system:tenant:resetPwd", "#"),
+        ];
     }
 
     private static SysMenu HealthMenu(DateTime now) => new()
@@ -286,6 +315,13 @@ public static class DatabaseSeeder
             M(115, "表單建置器", 3, 1, "build", "tool/build/index", "C", "tool:build:list", "build"),
             M(116, "程式碼產生", 3, 2, "gen", "tool/gen/index", "C", "tool:gen:list", "code"),
             M(117, "系統介面", 3, 3, "swagger", "tool/swagger/index", "C", "tool:swagger:list", "swagger"),
+
+            M(TenantMenuId, "租戶管理", 1, 10, "tenant", "system/tenant/index", "C", "system:tenant:list", "international"),
+            M(1100, "租戶查詢", TenantMenuId, 1, "", "", "F", "system:tenant:query", "#"),
+            M(1101, "租戶新增", TenantMenuId, 2, "", "", "F", "system:tenant:add", "#"),
+            M(1102, "租戶修改", TenantMenuId, 3, "", "", "F", "system:tenant:edit", "#"),
+            M(1103, "租戶刪除", TenantMenuId, 4, "", "", "F", "system:tenant:remove", "#"),
+            M(1104, "重設租戶密碼", TenantMenuId, 5, "", "", "F", "system:tenant:resetPwd", "#"),
 
             M(500, "操作日誌", 108, 1, "operlog", "monitor/operlog/index", "C", "monitor:operlog:list", "form"),
             M(501, "登入紀錄", 108, 2, "logininfor", "monitor/logininfor/index", "C", "monitor:logininfor:list", "logininfor"),

@@ -20,6 +20,9 @@ public class DbTenantProvider : ITenantProvider
         _cache = cache;
     }
 
+    /// <summary>租戶資訊的快取鍵。修改或停用租戶後要移除它，變更才會立即生效。</summary>
+    public static string CacheKey(long tenantId) => "tenant_info:" + tenantId;
+
     /// <summary>租戶代碼一律以小寫比對與儲存。</summary>
     public static string NormalizeCode(string code) => code.Trim().ToLowerInvariant();
 
@@ -33,7 +36,7 @@ public class DbTenantProvider : ITenantProvider
 
     public async Task<TenantInfo?> FindByIdAsync(long tenantId, CancellationToken ct = default)
     {
-        var key = "tenant_info:" + tenantId;
+        var key = CacheKey(tenantId);
         var cached = await _cache.GetAsync<TenantInfo>(key);
         if (cached is not null) return cached;
 

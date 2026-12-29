@@ -17,6 +17,7 @@ public static class SystemServiceExtensions
         services.AddScoped<SysNoticeService>();
         services.AddScoped<SysLogService>();
         services.AddScoped<SysOnlineService>();
+        services.AddScoped<SysTenantService>();
         return services;
     }
 }
