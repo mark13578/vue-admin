@@ -10,7 +10,11 @@ public static class TenantConstants
 /// <summary>目前請求所屬的租戶。資料庫查詢會依此自動過濾。</summary>
 public interface ITenantContext
 {
+    /// <summary>目前資料查詢所屬的租戶（平台管理員「進入」其他租戶時，是被進入的租戶）。</summary>
     long TenantId { get; }
+
+    /// <summary>登入者本身所屬的租戶。判斷「是不是平台」要用這個，而不是 <see cref="TenantId"/>。</summary>
+    long HomeTenantId => TenantId;
 }
 
 /// <summary>
@@ -21,8 +25,17 @@ public interface ITenantContext
 public sealed class TenantContext : ITenantContext
 {
     public long TenantId { get; private set; } = TenantConstants.DefaultTenantId;
+    public long HomeTenantId { get; private set; } = TenantConstants.DefaultTenantId;
 
     public void Use(long tenantId)
+    {
+        if (tenantId <= 0) throw new ArgumentOutOfRangeException(nameof(tenantId), "租戶編號必須大於 0");
+        TenantId = tenantId;
+        HomeTenantId = tenantId;
+    }
+
+    /// <summary>平台管理員進入其他租戶：資料查詢改看該租戶，但登入者仍屬原本的租戶。</summary>
+    public void Act(long tenantId)
     {
         if (tenantId <= 0) throw new ArgumentOutOfRangeException(nameof(tenantId), "租戶編號必須大於 0");
         TenantId = tenantId;

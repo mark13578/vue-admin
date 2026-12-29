@@ -63,8 +63,16 @@
                <span>{{ parseTime(scope.row.createTime) }}</span>
             </template>
          </el-table-column>
-         <el-table-column label="操作" width="230" align="center" fixed="right" class-name="small-padding fixed-width">
+         <el-table-column label="操作" width="300" align="center" fixed="right" class-name="small-padding fixed-width">
             <template #default="scope">
+               <el-button
+                  link
+                  type="primary"
+                  icon="Right"
+                  :disabled="scope.row.isDefault || scope.row.status !== '0' || scope.row.expired || tenantEnabled === false"
+                  @click="handleEnter(scope.row)"
+                  v-hasPermi="['system:tenant:list']"
+               >進入</el-button>
                <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['system:tenant:edit']">修改</el-button>
                <el-button link type="primary" icon="Key" @click="handleResetPwd(scope.row)" v-hasPermi="['system:tenant:resetPwd']">重設密碼</el-button>
                <el-button
@@ -145,7 +153,7 @@
 </template>
 
 <script setup name="Tenant">
-import { listTenant, getTenant, addTenant, updateTenant, changeTenantStatus, resetTenantPwd, delTenant, getTenantStatus } from "@/api/system/tenant"
+import { listTenant, getTenant, addTenant, updateTenant, changeTenantStatus, resetTenantPwd, enterTenant, delTenant, getTenantStatus } from "@/api/system/tenant"
 import { checkPermi } from "@/utils/permission"
 
 const { proxy } = getCurrentInstance()
@@ -302,6 +310,15 @@ function submitPwd() {
       pwdOpen.value = false
     })
   })
+}
+
+/** 進入租戶：之後看到、改到的是該租戶的資料；整頁重新載入讓選單與各頁資料換成該租戶的 */
+function handleEnter(row) {
+  proxy.$modal.confirm("進入租戶「" + row.tenantName + "」後，你看到並修改的都是該租戶的資料，操作紀錄會留在該租戶裡，租戶管理員看得到。確定進入嗎？").then(() => {
+    return enterTenant(row.tenantId)
+  }).then(() => {
+    window.location.href = "/index"
+  }).catch(() => {})
 }
 
 function handleDelete(row) {

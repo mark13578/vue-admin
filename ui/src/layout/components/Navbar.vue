@@ -30,6 +30,12 @@
         </el-tooltip>
       </template>
 
+      <el-tooltip v-if="userStore.actingTenant" content="你正在查看並操作這個租戶的資料，操作紀錄會留在該租戶。點擊離開。" effect="dark" placement="bottom">
+        <el-tag type="warning" effect="dark" closable class="acting-tenant" @close="leaveActingTenant">
+          目前在：{{ userStore.actingTenant.tenantName }}（{{ userStore.actingTenant.tenantCode }}）
+        </el-tag>
+      </el-tooltip>
+
       <el-dropdown @command="handleCommand" class="avatar-container right-menu-item hover-effect" trigger="hover">
         <div class="avatar-wrapper">
           <img :src="userStore.avatar" class="user-avatar" />
@@ -71,6 +77,7 @@ import useUserStore from '@/store/modules/user'
 import useLockStore from '@/store/modules/lock'
 import useSettingsStore from '@/store/modules/settings'
 import HeaderNotice from './HeaderNotice'
+import { leaveTenant } from '@/api/system/tenant'
 
 const route = useRoute()
 const router = useRouter()
@@ -78,6 +85,11 @@ const appStore = useAppStore()
 const userStore = useUserStore()
 const lockStore = useLockStore()
 const settingsStore = useSettingsStore()
+
+/** 離開進入中的租戶，回到平台自己的資料（整頁重新載入，確保各頁資料都換掉） */
+function leaveActingTenant() {
+  leaveTenant().then(() => { window.location.href = '/system/tenant' })
+}
 
 function toggleSideBar() {
   appStore.toggleSideBar()
@@ -213,6 +225,11 @@ async function toggleTheme(event) {
     align-items: center;
     overflow: hidden;
     margin-left: 8px;
+  }
+
+  .acting-tenant {
+    margin-right: 8px;
+    cursor: default;
   }
 
   .right-menu {

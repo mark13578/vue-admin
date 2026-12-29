@@ -35,6 +35,16 @@ export function resetTenantPwd(tenantId, userName, password) {
   return request({ url: '/system/tenant/resetPwd', method: 'put', data: { tenantId, userName, password } })
 }
 
+// 平台超級管理員進入租戶（之後看到、改到的是該租戶的資料）
+export function enterTenant(tenantId) {
+  return request({ url: '/system/tenant/enter/' + tenantId, method: 'post' })
+}
+
+// 離開目前進入的租戶
+export function leaveTenant() {
+  return request({ url: '/system/tenant/leave', method: 'post' })
+}
+
 // 刪除租戶（含所有資料，只能刪除已停用的租戶）
 export function delTenant(tenantId) {
   return request({ url: '/system/tenant/' + tenantId, method: 'delete' })

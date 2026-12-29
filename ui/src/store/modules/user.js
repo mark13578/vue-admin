@@ -17,7 +17,8 @@ const useUserStore = defineStore(
       nickName: '',
       avatar: '',
       roles: [],
-      permissions: []
+      permissions: [],
+      actingTenant: null // 平台管理員目前進入的租戶，沒有則為 null
     }),
     actions: {
       // 登入
@@ -53,6 +54,7 @@ const useUserStore = defineStore(
             } else {
               this.roles = ['ROLE_DEFAULT']
             }
+            this.actingTenant = res.actingTenant || null
             this.id = user.userId
             this.name = user.userName
             this.nickName = user.nickName

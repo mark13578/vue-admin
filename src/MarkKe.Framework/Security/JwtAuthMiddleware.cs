@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.Configuration;
 using MarkKe.Common.Abstractions;
 using MarkKe.Common.Core.Domain;
+using MarkKe.Common.Utils;
 
 namespace MarkKe.Framework.Security;
 
@@ -28,10 +29,27 @@ public class JwtAuthMiddleware
             if (tenantContext is TenantContext writable) writable.Use(loginUser.TenantId);
 
             // 啟用多租戶時，租戶被停用或到期，既有的登入也立即失效（租戶資訊有短暫快取）
-            if (config.GetValue("Tenant:Enabled", false))
+            var enabled = config.GetValue("Tenant:Enabled", false);
+            if (enabled)
             {
                 var tenant = await tenantProvider.FindByIdAsync(loginUser.TenantId);
                 if (tenant is null || !tenant.IsUsable(DateTime.UtcNow)) loginUser = null;
+            }
+
+            // 平台超級管理員進入其他租戶：只有在多租戶啟用、本人是平台超級管理員、目標租戶可用時才生效；
+            // 目標租戶被停用或刪除就自動回到自己的租戶，不會把管理員鎖在外面
+            if (loginUser is { ActingTenantId: { } acting } && tenantContext is TenantContext ctx)
+            {
+                var valid = enabled && acting != loginUser.TenantId
+                            && SecurityUtils.IsAdmin(loginUser.UserId)
+                            && loginUser.TenantId == TenantConstants.DefaultTenantId
+                            && (await tenantProvider.FindByIdAsync(acting))?.IsUsable(DateTime.UtcNow) == true;
+                if (valid) ctx.Act(acting);
+                else
+                {
+                    loginUser.ActingTenantId = null;
+                    await tokenService.RefreshTokenAsync(loginUser);
+                }
             }
         }
 

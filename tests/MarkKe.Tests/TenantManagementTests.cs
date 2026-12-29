@@ -14,9 +14,13 @@ namespace MarkKe.Tests;
 public class TenantManagementTests : IClassFixture<ApiFactory>, IDisposable
 {
     private readonly WebApplicationFactory<Program> _multi;
+    private readonly ApiFactory _single;
 
     public TenantManagementTests(ApiFactory factory)
-        => _multi = factory.WithWebHostBuilder(b => b.UseSetting("Tenant:Enabled", "true"));
+    {
+        _single = factory;
+        _multi = factory.WithWebHostBuilder(b => b.UseSetting("Tenant:Enabled", "true"));
+    }
 
     public void Dispose() => _multi.Dispose();
 
@@ -296,4 +300,90 @@ public class TenantManagementTests : IClassFixture<ApiFactory>, IDisposable
     [InlineData(null, false)]
     public void Platform_only_permissions_are_recognised(string? perms, bool expected)
         => Assert.Equal(expected, TenantMenuPolicy.IsPlatformOnlyPerm(perms));
+
+    // ------------------------------------------------------------------ 平台管理員進入租戶
+    [Fact]
+    public async Task Platform_admin_can_enter_a_tenant_see_and_write_its_data_then_leave()
+    {
+        var (platform, id) = await CreateAsync("enter-co");
+        var boss = await LoginAsync("boss", "boss12345", "enter-co");
+
+        var homeUsers = (await J(await platform.GetAsync("/system/user/list"))).GetProperty("total").GetInt32();
+        Assert.Null(await ActingTenantCode(platform));
+
+        var enter = await J(await platform.PostAsync($"/system/tenant/enter/{id}", null));
+        Assert.Equal(200, Code(enter));
+        Assert.Equal("enter-co", await ActingTenantCode(platform));
+
+        // 看到的是該租戶的資料（只有 boss 一位），不是平台的
+        var users = await J(await platform.GetAsync("/system/user/list"));
+        Assert.Equal(1, users.GetProperty("total").GetInt32());
+        Assert.Equal("boss", users.GetProperty("rows")[0].GetProperty("userName").GetString());
+        Assert.Equal("enter-co 公司", (await J(await platform.GetAsync("/system/dept/list"))).GetProperty("data")[0].GetProperty("deptName").GetString());
+
+        // 進入期間寫入的資料屬於該租戶，租戶管理員看得到，平台自己看不到
+        Assert.Equal(200, Code(await J(await platform.PostAsJsonAsync("/system/post", new { postCode = "by-platform", postName = "平台代建", postSort = 1, status = "0" }))));
+        var bossPosts = await J(await boss.GetAsync("/system/post/list?postCode=by-platform"));
+        Assert.Equal(1, bossPosts.GetProperty("total").GetInt32());
+
+        // 操作日誌記在該租戶，租戶看得到平台管理員做了什麼
+        var bossLogs = await J(await boss.GetAsync("/monitor/operlog/list"));
+        Assert.Contains(bossLogs.GetProperty("rows").EnumerateArray(), r => r.GetProperty("operName").GetString() == "admin");
+
+        // 離開後回到平台自己的資料
+        Assert.Equal(200, Code(await J(await platform.PostAsync("/system/tenant/leave", null))));
+        Assert.Null(await ActingTenantCode(platform));
+        Assert.Equal(homeUsers, (await J(await platform.GetAsync("/system/user/list"))).GetProperty("total").GetInt32());
+        Assert.Equal(0, (await J(await platform.GetAsync("/system/post/list?postCode=by-platform"))).GetProperty("total").GetInt32());
+
+        // 租戶管理員自己的連線全程不受影響
+        Assert.Equal(200, Code(await J(await boss.GetAsync("/system/user/list"))));
+    }
+
+    private static async Task<string?> ActingTenantCode(HttpClient c)
+    {
+        var info = await J(await c.GetAsync("/getInfo"));
+        return info.TryGetProperty("actingTenant", out var a) && a.ValueKind == JsonValueKind.Object ? a.GetProperty("tenantCode").GetString() : null;
+    }
+
+    [Fact]
+    public async Task Only_the_platform_super_admin_can_enter_tenants()
+    {
+        var (platform, id) = await CreateAsync("noenter-co");
+        var boss = await LoginAsync("boss", "boss12345", "noenter-co");
+
+        Assert.Equal(403, Code(await J(await boss.PostAsync($"/system/tenant/enter/{id}", null))));     // 沒有權限
+
+        // 平台管理員進入租戶，不影響租戶管理員自己的連線
+        Assert.Equal(200, Code(await J(await platform.PostAsync($"/system/tenant/enter/{id}", null))));
+        Assert.Null(await ActingTenantCode(boss));
+        Assert.Equal("boss", (await J(await boss.GetAsync("/system/user/list"))).GetProperty("rows")[0].GetProperty("userName").GetString());
+    }
+
+    [Fact]
+    public async Task Unusable_or_unknown_tenants_cannot_be_entered_and_a_tenant_that_goes_away_sends_the_admin_home()
+    {
+        var (platform, id) = await CreateAsync("away-co");
+
+        Assert.Contains("租戶不存在", (await J(await platform.PostAsync("/system/tenant/enter/99999", null))).GetProperty("msg").GetString());
+
+        await platform.PostAsync($"/system/tenant/enter/{id}", null);
+        Assert.Equal("away-co", await ActingTenantCode(platform));
+
+        // 進入期間租戶被停用：管理員自動回到平台，而不是被鎖在外面
+        await platform.PutAsJsonAsync("/system/tenant/changeStatus", new { tenantId = id, status = "1" });
+        Assert.Null(await ActingTenantCode(platform));
+        Assert.Equal(200, Code(await J(await platform.GetAsync("/system/tenant/list"))));
+
+        Assert.Contains("已停用", (await J(await platform.PostAsync($"/system/tenant/enter/{id}", null))).GetProperty("msg").GetString());
+    }
+
+    [Fact]
+    public async Task Entering_is_refused_when_multi_tenancy_is_off()
+    {
+        var single = await _single.CreateAdminClientAsync();
+        var j = await J(await single.PostAsync("/system/tenant/enter/1", null));
+        Assert.NotEqual(200, Code(j));
+        Assert.Contains("尚未啟用多租戶", j.GetProperty("msg").GetString());
+    }
 }

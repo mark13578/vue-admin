@@ -47,7 +47,7 @@ public partial class SysTenantService
 
     private void EnsurePlatform()
     {
-        if (TenantMenuPolicy.IsRestricted(_tenant.TenantId))
+        if (TenantMenuPolicy.IsRestricted(_tenant.HomeTenantId))
             throw new ServiceException("只有平台（預設租戶）的管理員可以管理租戶", 403);
     }
 

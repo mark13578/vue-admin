@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using MarkKe.Common.Abstractions;
 using MarkKe.Common.Core.Domain;
+using MarkKe.Common.Utils;
 using MarkKe.Common.Core.Page;
 using MarkKe.Framework.Aspect;
 using MarkKe.Framework.Security;
@@ -21,11 +23,18 @@ public class SysTenantController : ControllerBase
 {
     private readonly SysTenantService _tenantService;
     private readonly SysLoginService _loginService;
+    private readonly ITenantProvider _tenantProvider;
+    private readonly ITenantContext _tenantContext;
+    private readonly TokenService _tokenService;
 
-    public SysTenantController(SysTenantService tenantService, SysLoginService loginService)
+    public SysTenantController(SysTenantService tenantService, SysLoginService loginService,
+        ITenantProvider tenantProvider, ITenantContext tenantContext, TokenService tokenService)
     {
         _tenantService = tenantService;
         _loginService = loginService;
+        _tenantProvider = tenantProvider;
+        _tenantContext = tenantContext;
+        _tokenService = tokenService;
     }
 
     private string CurrentUserName => (HttpContext.Items["LoginUser"] as LoginUser)?.User.UserName ?? "admin";
@@ -44,6 +53,42 @@ public class SysTenantController : ControllerBase
     [HttpGet("{tenantId:long}")]
     public async Task<IActionResult> GetInfo(long tenantId)
         => Ok(AjaxResult.Success(await _tenantService.SelectTenantByIdAsync(tenantId)));
+
+    /// <summary>
+    /// 平台超級管理員「進入」租戶：之後的請求看到、改到的都是該租戶的資料，直到離開或登出。
+    /// 只有平台（預設租戶）的超級管理員可以；進入期間寫入的資料屬於該租戶，操作日誌也記在該租戶裡，租戶看得到。
+    /// </summary>
+    [RequirePermission("system:tenant:list")]
+    [Log(Title = "租戶管理", BusinessType = BusinessType.Other)]
+    [HttpPost("enter/{tenantId:long}")]
+    public async Task<IActionResult> Enter(long tenantId)
+    {
+        var loginUser = HttpContext.Items["LoginUser"] as LoginUser;
+        if (loginUser is null) return Ok(AjaxResult.Error(401, "未登入"));
+        if (!_loginService.IsTenantEnabled) return Ok(AjaxResult.Error("尚未啟用多租戶（Tenant:Enabled），無法進入租戶"));
+        if (!SecurityUtils.IsAdmin(loginUser.UserId) || loginUser.TenantId != TenantConstants.DefaultTenantId)
+            return Ok(AjaxResult.Error(403, "只有平台的超級管理員可以進入其他租戶"));
+        if (tenantId == loginUser.TenantId) return await Leave();
+
+        var tenant = await _tenantProvider.FindByIdAsync(tenantId);
+        if (tenant is null) return Ok(AjaxResult.Error("租戶不存在"));
+        if (!tenant.IsUsable(DateTime.UtcNow)) return Ok(AjaxResult.Error("租戶已停用或到期，請先啟用或延長到期時間再進入"));
+
+        loginUser.ActingTenantId = tenantId;
+        await _tokenService.RefreshTokenAsync(loginUser);
+        return Ok(AjaxResult.Success(new { tenantId = tenant.TenantId, tenantCode = tenant.TenantCode, tenantName = tenant.TenantName }));
+    }
+
+    /// <summary>離開目前進入的租戶，回到平台自己的資料。</summary>
+    [HttpPost("leave")]
+    public async Task<IActionResult> Leave()
+    {
+        var loginUser = HttpContext.Items["LoginUser"] as LoginUser;
+        if (loginUser is null) return Ok(AjaxResult.Error(401, "未登入"));
+        loginUser.ActingTenantId = null;
+        await _tokenService.RefreshTokenAsync(loginUser);
+        return Ok(AjaxResult.Success());
+    }
 
     [RequirePermission("system:tenant:add")]
     [Log(Title = "租戶管理", BusinessType = BusinessType.Insert)]

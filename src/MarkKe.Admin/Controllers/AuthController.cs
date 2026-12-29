@@ -22,14 +22,20 @@ public class AuthController : ControllerBase
     private readonly PermissionService _permissionService;
     private readonly SysMenuService _menuService;
     private readonly ICacheService _cache;
+    private readonly ITenantContext _tenantContext;
+    private readonly ITenantProvider _tenantProvider;
 
     public AuthController(
         SysLoginService loginService,
         TokenService tokenService,
         PermissionService permissionService,
         SysMenuService menuService,
-        ICacheService cache)
+        ICacheService cache,
+        ITenantContext tenantContext,
+        ITenantProvider tenantProvider)
     {
+        _tenantContext = tenantContext;
+        _tenantProvider = tenantProvider;
         _loginService = loginService;
         _tokenService = tokenService;
         _permissionService = permissionService;
@@ -116,6 +122,13 @@ public class AuthController : ControllerBase
         ajax["user"] = user;
         ajax["roles"] = roles;
         ajax["permissions"] = permissions;
+
+        // 平台管理員目前進入了哪個租戶（沒有就是 null），前端據此顯示提示列
+        if (_tenantContext.TenantId != _tenantContext.HomeTenantId)
+        {
+            var t = await _tenantProvider.FindByIdAsync(_tenantContext.TenantId);
+            ajax["actingTenant"] = t is null ? null : new { tenantId = t.TenantId, tenantCode = t.TenantCode, tenantName = t.TenantName };
+        }
         return Ok(ajax);
     }
 
