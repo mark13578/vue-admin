@@ -1,0 +1,12 @@
+using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
+
+namespace MarkKe.Data.Entities;
+
+/// <summary>{{ table_comment }}</summary>
+/// <remarks>由程式碼產生器於 {{ gen_date }} 產生（作者：{{ author }}）。非主鍵欄位一律可為 null，以便實體直接作為 [FromQuery] 查詢條件。</remarks>
+[Table("{{ table_name }}")]
+public class {{ class_name }}
+{
+    {{ entity_members }}
+}

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Swashbuckle.AspNetCore" Version="10.1.0" />
+    <!-- 釘住間接相依（Swashbuckle 帶入 2.3.0）以修補 GHSA-v5pm-xwqc-g5wc；Swashbuckle 升級後可移除 -->
+    <PackageReference Include="Microsoft.OpenApi" Version="2.7.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MarkKe.Common\MarkKe.Common.csproj" />
+    <ProjectReference Include="..\MarkKe.Data\MarkKe.Data.csproj" />
+    <ProjectReference Include="..\MarkKe.Framework\MarkKe.Framework.csproj" />
+    <ProjectReference Include="..\MarkKe.System\MarkKe.System.csproj" />
+    <ProjectReference Include="..\MarkKe.Quartz\MarkKe.Quartz.csproj" />
+    <ProjectReference Include="..\MarkKe.Generator\MarkKe.Generator.csproj" />
+  </ItemGroup>
+
+</Project>

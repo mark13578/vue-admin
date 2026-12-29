@@ -1,0 +1,131 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using MarkKe.Common.Abstractions;
+using MarkKe.Common.Constants;
+using MarkKe.Common.Core.Domain;
+using MarkKe.Common.Utils;
+using MarkKe.Framework.Security;
+using MarkKe.Framework.Services;
+using MarkKe.System.Services;
+
+namespace MarkKe.Admin.Controllers;
+
+public record LoginBody(string Username, string Password, string? Code, string? Uuid);
+public record RegisterBody(string? Username, string? Password, string? Code, string? Uuid);
+public record UnlockBody(string? Password);
+
+[ApiController]
+public class AuthController : ControllerBase
+{
+    private readonly SysLoginService _loginService;
+    private readonly TokenService _tokenService;
+    private readonly PermissionService _permissionService;
+    private readonly SysMenuService _menuService;
+    private readonly ICacheService _cache;
+
+    public AuthController(
+        SysLoginService loginService,
+        TokenService tokenService,
+        PermissionService permissionService,
+        SysMenuService menuService,
+        ICacheService cache)
+    {
+        _loginService = loginService;
+        _tokenService = tokenService;
+        _permissionService = permissionService;
+        _menuService = menuService;
+        _cache = cache;
+    }
+
+    [AllowAnonymous]
+    [HttpGet("captchaImage")]
+    public async Task<IActionResult> GetCaptchaImage()
+    {
+        var ajax = AjaxResult.Success();
+        var captchaEnabled = await _loginService.IsCaptchaEnabledAsync();
+        ajax["captchaEnabled"] = captchaEnabled;
+        ajax["registerEnabled"] = await _loginService.IsRegisterEnabledAsync();   // 登入頁據此顯示「立即註冊」
+        if (!captchaEnabled) return Ok(ajax);
+
+        var uuid = Guid.NewGuid().ToString("N");
+        var (code, img) = CaptchaGenerator.GenerateMathCaptcha();
+        await _cache.SetAsync(MarkKeConstants.CaptchaCodeKey + uuid, code, TimeSpan.FromMinutes(2));
+
+        ajax["uuid"] = uuid;
+        ajax["img"] = img;
+        return Ok(ajax);
+    }
+
+    [AllowAnonymous]
+    [HttpPost("login")]
+    public async Task<IActionResult> Login([FromBody] LoginBody body)
+    {
+        var token = await _loginService.LoginAsync(body.Username, body.Password, body.Code, body.Uuid, HttpContext);
+        var ajax = AjaxResult.Success();
+        ajax["token"] = token;
+        return Ok(ajax);
+    }
+
+    /// <summary>自助註冊（需開啟系統參數 sys.account.registerUser）。</summary>
+    [AllowAnonymous]
+    [HttpPost("register")]
+    public async Task<IActionResult> Register([FromBody] RegisterBody body)
+    {
+        await _loginService.RegisterAsync(body.Username, body.Password, body.Code, body.Uuid, HttpContext);
+        return Ok(AjaxResult.Success());
+    }
+
+    /// <summary>以目前登入者的密碼解除前端螢幕鎖定。</summary>
+    [Authorize]
+    [HttpPost("unlockscreen")]
+    public async Task<IActionResult> UnlockScreen([FromBody] UnlockBody body)
+    {
+        var loginUser = HttpContext.Items["LoginUser"] as LoginUser;
+        if (loginUser is null) return Ok(AjaxResult.Error(401, "未登入"));
+        await _loginService.VerifyUnlockPasswordAsync(loginUser.UserId, body.Password);
+        return Ok(AjaxResult.Success());
+    }
+
+    [AllowAnonymous]
+    [HttpPost("logout")]
+    public async Task<IActionResult> Logout()
+    {
+        var loginUser = await _tokenService.GetLoginUserAsync(HttpContext);
+        if (loginUser is not null)
+        {
+            await _tokenService.DelLoginUserAsync(loginUser.Token);
+            await _loginService.RecordLogininforAsync(loginUser.User.UserName, MarkKeConstants.Success, "登出成功", HttpContext);
+        }
+        return Ok(AjaxResult.Success("登出成功"));
+    }
+
+    [Authorize]
+    [HttpGet("getInfo")]
+    public async Task<IActionResult> GetInfo()
+    {
+        var loginUser = HttpContext.Items["LoginUser"] as LoginUser;
+        if (loginUser is null) return Ok(AjaxResult.Error(401, "未登入"));
+
+        var user = loginUser.User;
+        user.Password = null;
+        var roles = await _permissionService.GetRolePermissionAsync(user);
+        var permissions = await _permissionService.GetMenuPermissionAsync(user);
+
+        var ajax = AjaxResult.Success();
+        ajax["user"] = user;
+        ajax["roles"] = roles;
+        ajax["permissions"] = permissions;
+        return Ok(ajax);
+    }
+
+    [Authorize]
+    [HttpGet("getRouters")]
+    public async Task<IActionResult> GetRouters()
+    {
+        var loginUser = HttpContext.Items["LoginUser"] as LoginUser;
+        if (loginUser is null) return Ok(AjaxResult.Error(401, "未登入"));
+
+        var menus = await _menuService.SelectMenuTreeByUserIdAsync(loginUser.UserId);
+        return Ok(AjaxResult.Success(_menuService.BuildRouters(menus)));
+    }
+}

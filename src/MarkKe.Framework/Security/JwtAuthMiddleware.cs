@@ -1,0 +1,67 @@
+using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
+using MarkKe.Common.Core.Domain;
+
+namespace MarkKe.Framework.Security;
+
+public class JwtAuthMiddleware
+{
+    private readonly RequestDelegate _next;
+    private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
+
+    public JwtAuthMiddleware(RequestDelegate next) => _next = next;
+
+    public async Task InvokeAsync(HttpContext context, TokenService tokenService)
+    {
+        var loginUser = await tokenService.GetLoginUserAsync(context);
+        if (loginUser is not null)
+        {
+            await tokenService.VerifyTokenAsync(loginUser);
+            context.Items["LoginUser"] = loginUser;
+            var identity = new ClaimsIdentity(new[]
+            {
+                new Claim(ClaimTypes.NameIdentifier, loginUser.UserId.ToString()),
+                new Claim(ClaimTypes.Name, loginUser.User.UserName)
+            }, "Bearer");
+            context.User = new ClaimsPrincipal(identity);
+        }
+
+        var endpoint = context.GetEndpoint();
+        bool requiresAuth = endpoint?.Metadata.GetMetadata<IAuthorizeData>() is not null
+                            && endpoint?.Metadata.GetMetadata<IAllowAnonymous>() is null;
+
+        if (requiresAuth && loginUser is null)
+        {
+            context.Response.StatusCode = 200;
+            context.Response.ContentType = "application/json; charset=utf-8";
+            var msg = $"請求存取：{context.Request.Path}，認證失敗，無法存取系統資源";
+            await context.Response.WriteAsync(JsonSerializer.Serialize(AjaxResult.Error(401, msg), JsonOpts));
+            return;
+        }
+
+        await _next(context);
+    }
+}
+
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = true)]
+public class RequirePermissionAttribute : Attribute, IAsyncActionFilter
+{
+    public string Permission { get; }
+
+    public RequirePermissionAttribute(string permission) => Permission = permission;
+
+    public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
+    {
+        var loginUser = context.HttpContext.Items["LoginUser"] as LoginUser;
+        if (!PermissionService.HasPermission(loginUser, Permission))
+        {
+            context.Result = new JsonResult(AjaxResult.Error(403, "沒有權限，請聯絡管理員授權"));
+            return;
+        }
+        await next();
+    }
+}

@@ -1,0 +1,44 @@
+import request from '@/utils/request'
+
+// 查詢{{ function_name }}列表
+export function list{{ class_name }}(query) {
+  return request({
+    url: '/{{ module_name }}/{{ business_name }}/list',
+    method: 'get',
+    params: query
+  })
+}
+
+// 查詢{{ function_name }}詳細
+export function get{{ class_name }}({{ pk_field }}) {
+  return request({
+    url: '/{{ module_name }}/{{ business_name }}/' + {{ pk_field }},
+    method: 'get'
+  })
+}
+
+// 新增{{ function_name }}
+export function add{{ class_name }}(data) {
+  return request({
+    url: '/{{ module_name }}/{{ business_name }}',
+    method: 'post',
+    data: data
+  })
+}
+
+// 修改{{ function_name }}
+export function update{{ class_name }}(data) {
+  return request({
+    url: '/{{ module_name }}/{{ business_name }}',
+    method: 'put',
+    data: data
+  })
+}
+
+// 刪除{{ function_name }}
+export function del{{ class_name }}({{ pk_field }}) {
+  return request({
+    url: '/{{ module_name }}/{{ business_name }}/' + {{ pk_field }},
+    method: 'delete'
+  })
+}

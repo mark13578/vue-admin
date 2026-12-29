@@ -1,0 +1,89 @@
+using Microsoft.EntityFrameworkCore;
+using MarkKe.Common.Exceptions;
+using MarkKe.Data;
+using MarkKe.Data.Entities;
+
+namespace {{ package_name }}.Services;
+
+// 使用前請完成兩項註冊（產生器不會自動修改既有檔案）：
+// 1. MarkKeDbContext 加入：public DbSet<{{ class_name }}> {{ class_name }}s => Set<{{ class_name }}>();
+// 2. 服務註冊加入：services.AddScoped<{{ class_name }}Service>();
+/// <summary>{{ function_name }}服務（樹表，由程式碼產生器於 {{ gen_date }} 產生）。</summary>
+/// <remarks>頂層節點的上級值為 {{ root_literal }}（或 null）；刪除前會檢查是否仍有下級，儲存前會檢查上級是否存在、是否形成循環。</remarks>
+public class {{ class_name }}Service
+{
+    private readonly MarkKeDbContext _db;
+
+    public {{ class_name }}Service(MarkKeDbContext db) => _db = db;
+
+    private static bool IsRoot({{ parent_cs_type }}? parent)
+{{~ if pk_is_string ~}}
+        => string.IsNullOrEmpty(parent) || parent == "0";
+{{~ else ~}}
+        => parent is null or 0;
+{{~ end ~}}
+
+    /// <summary>查詢全部符合條件的節點（不分頁），前端自行組成樹。</summary>
+    public async Task<List<{{ class_name }}>> SelectListAsync({{ class_name }} query{{ service_between_decl }})
+    {
+        var q = _db.Set<{{ class_name }}>().AsNoTracking();
+{{~ for c in query_columns ~}}
+        {{ c.filter_code }}
+{{~ end ~}}
+        return await q.OrderBy(e => e.{{ parent_prop }}).ThenBy(e => e.{{ pk_prop }}).ToListAsync();
+    }
+
+    public async Task<{{ class_name }}?> SelectByIdAsync({{ pk_cs_type }} id)
+        => await _db.Set<{{ class_name }}>().AsNoTracking().FirstOrDefaultAsync(e => e.{{ pk_prop }} == id);
+
+    public async Task<int> InsertAsync({{ class_name }} entity)
+    {
+        await CheckParentAsync(null, entity.{{ parent_prop }});
+        if (IsRoot(entity.{{ parent_prop }})) entity.{{ parent_prop }} = {{ root_literal }};
+        _db.Set<{{ class_name }}>().Add(entity);
+        return await _db.SaveChangesAsync();
+    }
+
+    public async Task<int> UpdateAsync({{ class_name }} entity)
+    {
+        // 先驗證再載入／修改追蹤中的實體：驗證失敗時不會有任何半途修改被 SaveChanges 帶出去
+        await CheckParentAsync(entity.{{ pk_prop }}, entity.{{ parent_prop }});
+        if (IsRoot(entity.{{ parent_prop }})) entity.{{ parent_prop }} = {{ root_literal }};
+        var existing = await _db.Set<{{ class_name }}>().FirstOrDefaultAsync(e => e.{{ pk_prop }} == entity.{{ pk_prop }});
+        if (existing is null) return 0;
+{{~ for c in columns ~}}
+{{~ if c.edit_assign != "" ~}}
+        {{ c.edit_assign }}
+{{~ end ~}}
+{{~ end ~}}
+        return await _db.SaveChangesAsync();
+    }
+
+    /// <summary>刪除；若其中任一筆仍有「不在本次刪除清單內」的下級，整批拒絕。</summary>
+    public async Task<int> DeleteByIdsAsync({{ pk_cs_type }}[] ids)
+    {
+        var all = await _db.Set<{{ class_name }}>().AsNoTracking()
+            .Select(e => new { Id = e.{{ pk_prop }}, Parent = e.{{ parent_prop }} }).ToListAsync();
+        var set = ids.ToHashSet();
+        if (all.Any(e => !set.Contains(e.Id) && !IsRoot(e.Parent) && set.Contains((e.Parent ?? default)!)))
+            throw new ServiceException("存在下級資料，不允許刪除");
+        return await _db.Set<{{ class_name }}>().Where(e => ids.Contains(e.{{ pk_prop }})).ExecuteDeleteAsync();
+    }
+
+    /// <summary>上級必須存在、不可是自己、也不可是自己的下級（避免循環）。selfId 為 null 表示新增。</summary>
+    private async Task CheckParentAsync({{ pk_cs_type }}? selfId, {{ parent_cs_type }}? parent)
+    {
+        if (IsRoot(parent)) return;
+        if (selfId is not null && parent == selfId) throw new ServiceException("上級不可選擇自己");
+        var map = await _db.Set<{{ class_name }}>().AsNoTracking()
+            .Select(e => new { Id = e.{{ pk_prop }}, Parent = e.{{ parent_prop }} })
+            .ToDictionaryAsync(e => e.Id, e => e.Parent);
+        if (!map.ContainsKey((parent ?? default)!)) throw new ServiceException("上級資料不存在");
+        var cur = parent;
+        for (int guard = 0; !IsRoot(cur) && guard <= map.Count; guard++)
+        {
+            if (selfId is not null && cur == selfId) throw new ServiceException("上級不可選擇自己的下級");
+            cur = map.TryGetValue((cur ?? default)!, out var up) ? up : default;
+        }
+    }
+}

@@ -1,0 +1,112 @@
+using Microsoft.EntityFrameworkCore;
+using MarkKe.Common.Core.Page;
+using MarkKe.Data;
+using MarkKe.Data.Entities;
+
+namespace {{ package_name }}.Services;
+
+// 使用前請完成兩項註冊（產生器不會自動修改既有檔案）：
+// 1. MarkKeDbContext 加入兩個 DbSet：
+//      public DbSet<{{ class_name }}> {{ class_name }}s => Set<{{ class_name }}>();
+//      public DbSet<{{ sub_class_name }}> {{ sub_class_name }}s => Set<{{ sub_class_name }}>();
+// 2. 服務註冊加入：services.AddScoped<{{ class_name }}Service>();
+/// <summary>{{ function_name }}服務（主子表，由程式碼產生器於 {{ gen_date }} 產生）。</summary>
+/// <remarks>主檔與「{{ sub_function_name }}」同一個交易讀寫；修改時子表資料採「整批取代」；刪除主檔會連同子表一併刪除。</remarks>
+public class {{ class_name }}Service
+{
+    private readonly MarkKeDbContext _db;
+
+    public {{ class_name }}Service(MarkKeDbContext db) => _db = db;
+
+    public async Task<TableDataInfo> SelectPageAsync({{ class_name }} query, PageQuery page{{ service_between_decl }})
+    {
+        var q = _db.Set<{{ class_name }}>().AsNoTracking();
+{{~ for c in query_columns ~}}
+        {{ c.filter_code }}
+{{~ end ~}}
+
+        var total = await q.CountAsync();
+        var rows = await q.OrderByDescending(e => e.{{ pk_prop }})
+            .Skip((Math.Max(1, page.PageNum) - 1) * Math.Max(1, page.PageSize))
+            .Take(Math.Max(1, page.PageSize))
+            .ToListAsync();
+        return new TableDataInfo(rows, total);
+    }
+
+    /// <summary>取得主檔，並附上子表資料（{{ sub_list_prop }}）。</summary>
+    public async Task<{{ class_name }}?> SelectByIdAsync({{ pk_cs_type }} id)
+    {
+        var entity = await _db.Set<{{ class_name }}>().AsNoTracking().FirstOrDefaultAsync(e => e.{{ pk_prop }} == id);
+        if (entity is null) return null;
+        entity.{{ sub_list_prop }} = await _db.Set<{{ sub_class_name }}>().AsNoTracking()
+            .Where(e => e.{{ sub_fk_prop }} == id).OrderBy(e => e.{{ sub_pk_prop }}).ToListAsync();
+        return entity;
+    }
+
+    public async Task<int> InsertAsync({{ class_name }} entity)
+    {
+        var subs = entity.{{ sub_list_prop }} ?? new();
+        try
+        {
+            await using var tx = await _db.Database.BeginTransactionAsync();
+            _db.Set<{{ class_name }}>().Add(entity);
+            await _db.SaveChangesAsync();             // 先存主檔，取得（可能由資料庫產生的）主鍵
+            AddSubs(entity.{{ pk_prop }}, subs);
+            await _db.SaveChangesAsync();
+            await tx.CommitAsync();
+            return 1;
+        }
+        catch
+        {
+            _db.ChangeTracker.Clear();                // 交易回復後不要讓殘留的追蹤項目被後續的 SaveChanges（操作日誌）寫進去
+            throw;
+        }
+    }
+
+    public async Task<int> UpdateAsync({{ class_name }} entity)
+    {
+        var subs = entity.{{ sub_list_prop }} ?? new();
+        try
+        {
+            var existing = await _db.Set<{{ class_name }}>().FirstOrDefaultAsync(e => e.{{ pk_prop }} == entity.{{ pk_prop }});
+            if (existing is null) return 0;
+            await using var tx = await _db.Database.BeginTransactionAsync();
+{{~ for c in columns ~}}
+{{~ if c.edit_assign != "" ~}}
+            {{ c.edit_assign }}
+{{~ end ~}}
+{{~ end ~}}
+            await _db.Set<{{ sub_class_name }}>().Where(e => e.{{ sub_fk_prop }} == entity.{{ pk_prop }}).ExecuteDeleteAsync();
+            AddSubs(entity.{{ pk_prop }}, subs);
+            await _db.SaveChangesAsync();
+            await tx.CommitAsync();
+            return 1;
+        }
+        catch
+        {
+            _db.ChangeTracker.Clear();
+            throw;
+        }
+    }
+
+    public async Task<int> DeleteByIdsAsync({{ pk_cs_type }}[] ids)
+    {
+        await using var tx = await _db.Database.BeginTransactionAsync();
+        await _db.Set<{{ sub_class_name }}>().Where(e => ids.Contains((e.{{ sub_fk_prop }} ?? default)!)).ExecuteDeleteAsync();
+        var n = await _db.Set<{{ class_name }}>().Where(e => ids.Contains(e.{{ pk_prop }})).ExecuteDeleteAsync();
+        await tx.CommitAsync();
+        return n;
+    }
+
+    private void AddSubs({{ pk_cs_type }} id, List<{{ sub_class_name }}> subs)
+    {
+        foreach (var s in subs)
+        {
+            s.{{ sub_fk_prop }} = id;
+{{~ if sub_pk_init != "" ~}}
+            {{ sub_pk_init }}
+{{~ end ~}}
+            _db.Set<{{ sub_class_name }}>().Add(s);
+        }
+    }
+}

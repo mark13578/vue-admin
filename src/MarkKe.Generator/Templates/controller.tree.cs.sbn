@@ -1,0 +1,77 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using MarkKe.Common.Core.Domain;
+using MarkKe.Data.Entities;
+using MarkKe.Framework.Aspect;
+using MarkKe.Framework.Security;
+using {{ package_name }}.Services;
+
+namespace MarkKe.Admin.Controllers;
+
+/// <summary>{{ function_name }}（樹表，由程式碼產生器於 {{ gen_date }} 產生）。</summary>
+[Authorize]
+[ApiController]
+[Route("{{ module_name }}/{{ business_name }}")]
+public class {{ class_name }}Controller : ControllerBase
+{
+    private readonly {{ class_name }}Service _service;
+
+    public {{ class_name }}Controller({{ class_name }}Service service) => _service = service;
+
+    /// <summary>不分頁，回傳平面清單，由前端 handleTree 組樹。</summary>
+    [RequirePermission("{{ permission }}:list")]
+    [HttpGet("list")]
+    public async Task<IActionResult> List([FromQuery] {{ class_name }} query{{ controller_between_decl }})
+        => Ok(AjaxResult.Success(await _service.SelectListAsync(query{{ between_call_args }})));
+
+    [RequirePermission("{{ permission }}:query")]
+    [HttpGet("{id}")]
+    public async Task<IActionResult> GetInfo({{ pk_cs_type }} id)
+        => Ok(AjaxResult.Success(await _service.SelectByIdAsync(id)));
+
+    [RequirePermission("{{ permission }}:add")]
+    [Log(Title = "{{ function_name }}", BusinessType = BusinessType.Insert)]
+    [HttpPost]
+    public async Task<IActionResult> Add([FromBody] {{ class_name }} entity)
+    {
+        var error = Validate(entity);
+        if (error is not null) return Ok(AjaxResult.Error(error));
+        await _service.InsertAsync(entity);
+        return Ok(AjaxResult.Success());
+    }
+
+    [RequirePermission("{{ permission }}:edit")]
+    [Log(Title = "{{ function_name }}", BusinessType = BusinessType.Update)]
+    [HttpPut]
+    public async Task<IActionResult> Edit([FromBody] {{ class_name }} entity)
+    {
+        var error = Validate(entity);
+        if (error is not null) return Ok(AjaxResult.Error(error));
+        await _service.UpdateAsync(entity);
+        return Ok(AjaxResult.Success());
+    }
+
+    [RequirePermission("{{ permission }}:remove")]
+    [Log(Title = "{{ function_name }}", BusinessType = BusinessType.Delete)]
+    [HttpDelete("{ids}")]
+    public async Task<IActionResult> Remove(string ids)
+    {
+{{~ if pk_is_string ~}}
+        var list = ids.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+{{~ else ~}}
+        var list = ids.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select({{ pk_cs_type }}.Parse).ToArray();
+{{~ end ~}}
+        await _service.DeleteByIdsAsync(list);
+        return Ok(AjaxResult.Success());
+    }
+
+    private static string? Validate({{ class_name }} entity)
+    {
+{{~ for c in columns ~}}
+{{~ if c.required_check != "" ~}}
+        {{ c.required_check }}
+{{~ end ~}}
+{{~ end ~}}
+        return null;
+    }
+}

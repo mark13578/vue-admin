@@ -1,0 +1,22 @@
+# .NET 建置輸出
+bin/
+obj/
+TestResults/
+*.user
+.vs/
+
+# 本機資料庫與上傳檔案（含帳號資料，不進版本控制）
+*.db
+*.db-shm
+*.db-wal
+src/MarkKe.Admin/uploads/
+
+# 前端
+ui/node_modules/
+ui/dist/
+
+# 編輯器與系統
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

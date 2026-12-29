@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MarkKe.Admin/MarkKe.Admin.csproj" />
+    <Project Path="src/MarkKe.Common/MarkKe.Common.csproj" />
+    <Project Path="src/MarkKe.Data/MarkKe.Data.csproj" />
+    <Project Path="src/MarkKe.Framework/MarkKe.Framework.csproj" />
+    <Project Path="src/MarkKe.Generator/MarkKe.Generator.csproj" />
+    <Project Path="src/MarkKe.Quartz/MarkKe.Quartz.csproj" />
+    <Project Path="src/MarkKe.System/MarkKe.System.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MarkKe.Tests/MarkKe.Tests.csproj" />
+  </Folder>
+</Solution>

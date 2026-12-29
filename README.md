@@ -1,0 +1,130 @@
+# MarkKe 小柯後台框架
+
+小柯後台框架（MarkKe）：以 .NET 10 實作的後台管理框架，後端為 ASP.NET Core + EF Core，前端為 Vue3 + Element Plus（繁體中文）。
+
+> 本專案的功能與前端移植自開源專案 [RuoYi-Vue](https://gitee.com/y_project/RuoYi-Vue)（MIT 授權），原始授權聲明保留於 [LICENSE](LICENSE)。
+
+## 專案結構
+
+| 路徑 | 說明 |
+|---|---|
+| `src/MarkKe.Admin` | 進入點、Controllers、設定檔 |
+| `src/MarkKe.Common` | 共用常數與工具 |
+| `src/MarkKe.Data` | EF Core `MarkKeDbContext`、實體、種子資料 |
+| `src/MarkKe.Framework` | JWT 驗證、`[RequirePermission]`、`[Log]`、登入服務 |
+| `src/MarkKe.System` | 系統管理服務（使用者、角色、選單、部門…） |
+| `src/MarkKe.Quartz` | 排程工作 |
+| `src/MarkKe.Generator` | 程式碼產生器（Scriban 範本） |
+| `tests/MarkKe.Tests` | xUnit 整合測試（`WebApplicationFactory`） |
+| `ui/` | Vue3 前端 |
+
+## 快速開始
+
+需求：.NET 10 SDK、Node.js。
+
+```powershell
+# 後端（Development、SQLite，監聽 http://localhost:5297）
+cd src\MarkKe.Admin
+dotnet run --launch-profile http
+
+# 前端（另一個終端機，http://localhost，/dev-api 代理到 5297）
+cd ui
+npm install
+npm run dev
+```
+
+預設帳號 `admin`，密碼 `admin123`（請上線前修改）。
+
+## 設定
+
+`src/MarkKe.Admin/appsettings*.json`：
+
+- `Database:Provider`：`Sqlite`（預設）、`MySql`、`SqlServer`、`PostgreSql`
+- `ConnectionStrings:Default`：連線字串
+- `Database:AutoMigrate` / `Database:AutoSeed`：啟動時自動建表／塞入預設資料（預設皆為 `true`）
+- `Cache:Provider`：`Memory`（預設）或 `Redis`（連線字串在 `Cache:RedisConnection`；Production 設定檔預設用 Redis）
+
+首次啟動會自動建立資料表並塞入預設資料。想重置開發資料庫：停掉後端，刪除 `src/MarkKe.Admin/markke.db*`。
+
+直接執行 DLL 時預設為 Production（MySQL），需自行設定：
+
+```powershell
+$env:ASPNETCORE_ENVIRONMENT="Development"
+```
+
+### 改用 Redis 快取
+
+登入 token、驗證碼、字典與參數快取預設放在程序記憶體（重啟即清空、無法多台共用）。要改用 Redis：
+
+1. 準備一台 Redis（例如 `docker run -d -p 6379:6379 redis:7`）。
+2. 設定 `Cache:Provider` 為 `Redis`，並指定連線字串（含密碼時：`host:6379,password=xxx`）：
+
+```powershell
+$env:Cache__Provider="Redis"
+$env:Cache__RedisConnection="localhost:6379"
+```
+
+   或直接改 `appsettings.json`（`Production` 設定檔預設已是 Redis）。
+3. 重新啟動後端。啟動時會先對 Redis 做一次寫入／讀回／刪除測試；連不上就直接啟動失敗並顯示主機與埠（不含密碼），不會悄悄退回記憶體快取。
+4. 「系統監控 → 快取監控」會顯示 Redis 的 INFO 與指令統計；改用記憶體快取時則顯示程序內的等價資訊。
+
+注意：改用 Redis 後，既有的登入 token 會失效；多台部署時，`Jwt:Secret` 需設成相同的值。
+
+環境變數可覆寫設定，例如 `Database__Provider=Sqlite`、`ConnectionStrings__Default="Data Source=x.db"`。
+
+## 測試
+
+```powershell
+dotnet test MarkKe.slnx
+```
+
+每個測試類別使用獨立的暫存 SQLite 資料庫，不會動到開發資料庫。若後端正在執行，DLL 會被鎖住導致建置失敗，請先停止後端。
+
+## 功能
+
+- 使用者、角色、選單、部門、職位、字典、參數、公告、登入／操作日誌
+- 系統監控：線上使用者、排程工作、快取、伺服器資訊
+  - 伺服器監控分兩層：**系統層**（整台主機的 CPU、實體記憶體、磁碟；Windows 與 Linux 支援，其他平台顯示「不支援」）與**應用程式層**（本程序的 CPU、記憶體、GC、執行緒、控制代碼）
+  - 長期趨勢、告警、請求延遲等不內建，建議交給 Prometheus／OpenTelemetry 之類的外部工具
+- JWT 驗證、權限 `[RequirePermission]`、操作日誌 `[Log]`、資料權限
+- 驗證碼（參數 `sys.account.captchaEnabled`）
+- **註冊**：參數 `sys.account.registerUser` 設為 `true` 後，登入頁才出現「立即註冊」。預設關閉。
+- **螢幕鎖定／解鎖**：`POST /unlockscreen`，連續輸入錯誤 5 次鎖定 10 分鐘（計數存在記憶體，重啟後歸零）
+- **健康狀態頁**：「系統監控 → 健康狀態」顯示資料庫與快取的狀態、耗時，可手動檢查或每 10 秒自動更新；後端停止時會明確顯示「無法取得」並把舊資料淡化。既有資料庫升級後啟動時會自動補上這個選單（原本能看「伺服器監控」的角色一併授權）；不想顯示請在選單管理「停用」，不要刪除，否則下次啟動會再補回來。
+- **健康檢查**：`GET /health`（免登入）檢查資料庫與快取，正常與降級都回 200，任一項失敗（異常）回 503，可給負載平衡器或監控系統使用。
+  - **降級**：檢查成功但耗時超過門檻（預設 1000 毫秒，可用 `Health:DegradedThresholdMs` 調整，例如 `$env:Health__DegradedThresholdMs="500"`）。降級仍回 200，避免負載平衡器把「只是偏慢」的實例摘掉；要告警請監控回應內容的 `status`。
+  - 失敗優先於降級：壞掉的項目標「異常」，不會被標成降級。回應只含狀態與概括描述，不含例外細節。
+- Swagger：`http://localhost:5297/swagger-ui/index.html`
+
+## 程式碼產生器
+
+「系統工具 → 程式碼產生」：匯入資料表後可選三種範本。
+
+| 範本 | 說明 |
+|---|---|
+| 單表（crud） | 6 個檔案：實體、Service、Controller、前端頁面、API、選單 SQL |
+| 樹表（tree） | 需指定樹編碼、父編碼、名稱欄位 |
+| 主子表（sub） | 7 個檔案，多一個子表實體；新增／修改在交易內處理，刪除會連帶刪除子表資料 |
+
+產生後的檔案不會自動接上系統，需手動：
+
+1. 在 `MarkKeDbContext` 加入 `DbSet<實體>`。
+2. 註冊服務 `AddScoped<XxxService>()`（各 Service 檔案開頭註解有說明）。
+3. 前端檔案放入 `ui/src`，執行選單 SQL 後頁面才會出現在側邊選單。
+
+畫面上沒有建表按鈕，需自行建表後匯入，或呼叫 `POST /tool/gen/createTable?sql=<CREATE TABLE 語句>`（需登入）。
+
+## 已知限制
+
+- 註冊預設關閉；解鎖錯誤計數僅存記憶體。
+- 主子表僅支援單一子表；樹表需符合欄位限制（產生時會驗證並提示）。
+- 後端重啟後既有 token 會失效，需重新登入。
+- `System.Security.Cryptography.Pkcs` 與 `Microsoft.OpenApi` 為了修補弱點在專案檔中釘住版本，上游升級後可移除。
+
+## 前端繁體化
+
+`ui/src` 已由簡體轉為繁體（OpenCC 臺灣用語 + 少量自訂詞），Element Plus 語系為 `zh-tw`。`ui/README.md`、`LICENSE`、`ui/html/ie.html` 未轉換。
+
+## 授權
+
+見 [LICENSE](LICENSE)。

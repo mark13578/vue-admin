@@ -1,0 +1,252 @@
+<template>
+  <div class="app-container">
+    <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch">
+{{~ for c in query_columns ~}}
+{{~ if c.query_item != "" ~}}
+      {{ c.query_item }}
+{{~ end ~}}
+{{~ end ~}}
+      <el-form-item>
+        <el-button type="primary" icon="Search" @click="handleQuery">搜尋</el-button>
+        <el-button icon="Refresh" @click="resetQuery">重設</el-button>
+      </el-form-item>
+    </el-form>
+
+    <el-row :gutter="10" class="mb8">
+      <el-col :span="1.5">
+        <el-button type="primary" plain icon="Plus" @click="handleAdd()" v-hasPermi="['{{ permission }}:add']">新增</el-button>
+      </el-col>
+      <el-col :span="1.5">
+        <el-button type="info" plain icon="Sort" @click="toggleExpandAll">展開／摺疊</el-button>
+      </el-col>
+      <right-toolbar v-model:showSearch="showSearch" @queryTable="getList"></right-toolbar>
+    </el-row>
+
+    <el-table
+      v-if="refreshTable"
+      v-loading="loading"
+      :data="dataList"
+      row-key="{{ pk_field }}"
+      :default-expand-all="isExpandAll"
+      :tree-props="{ children: 'children', hasChildren: 'hasChildren' }"
+    >
+{{~ for c in tree_list_columns ~}}
+{{~ if c.table_column != "" ~}}
+      {{ c.table_column }}
+{{~ end ~}}
+{{~ end ~}}
+      <el-table-column label="操作" align="center" class-name="small-padding fixed-width">
+        <template #default="scope">
+          <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['{{ permission }}:edit']">修改</el-button>
+          <el-button link type="primary" icon="Plus" @click="handleAdd(scope.row)" v-hasPermi="['{{ permission }}:add']">新增</el-button>
+          <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['{{ permission }}:remove']">刪除</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <!-- 新增或修改對話框 -->
+    <el-dialog :title="title" v-model="open" width="{{ form_dialog_width }}" append-to-body>
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
+        <el-row>
+          <el-col :span="24">
+            <el-form-item label="{{ parent_label }}" prop="{{ parent_field }}">
+              <el-tree-select
+                v-model="form.{{ parent_field }}"
+                :data="treeOptions"
+                :props="{ value: '{{ pk_field }}', label: '{{ name_field }}', children: 'children' }"
+                value-key="{{ pk_field }}"
+                placeholder="請選擇{{ parent_label }}"
+                check-strictly
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-col>
+{{~ for c in form_columns ~}}
+{{~ if c.form_item != "" ~}}
+        {{ c.form_item }}
+{{~ end ~}}
+{{~ end ~}}
+        </el-row>
+      </el-form>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button type="primary" @click="submitForm">確 定</el-button>
+          <el-button @click="cancel">取 消</el-button>
+        </div>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup name="{{ class_name }}">
+import { list{{ class_name }}, get{{ class_name }}, del{{ class_name }}, add{{ class_name }}, update{{ class_name }} } from "@/api/{{ module_name }}/{{ business_name }}"
+
+const { proxy } = getCurrentInstance()
+{{~ if has_dict ~}}
+const { {{ dict_names }} } = useDict({{ dict_args }})
+{{~ end ~}}
+
+const dataList = ref([])
+const open = ref(false)
+const loading = ref(true)
+const showSearch = ref(true)
+const title = ref("")
+const treeOptions = ref([])
+const isExpandAll = ref(true)
+const refreshTable = ref(true)
+{{~ for c in between_columns ~}}
+{{~ if c.is_date ~}}
+const range{{ c.prop_name }} = ref([])
+{{~ end ~}}
+{{~ end ~}}
+
+const data = reactive({
+  form: {},
+  queryParams: {
+{{~ for c in query_columns ~}}
+{{~ if c.query_init != "" ~}}
+    {{ c.query_init }}
+{{~ end ~}}
+{{~ end ~}}
+  },
+  rules: {
+{{~ for c in form_columns ~}}
+{{~ if c.rule_line != "" ~}}
+    {{ c.rule_line }}
+{{~ end ~}}
+{{~ end ~}}
+  }
+})
+
+const { queryParams, form, rules } = toRefs(data)
+
+/** 查詢{{ function_name }}列表 */
+function getList() {
+  loading.value = true
+{{~ for c in between_columns ~}}
+{{~ if c.is_date ~}}
+  queryParams.value.begin{{ c.prop_name }} = range{{ c.prop_name }}.value?.[0]
+  queryParams.value.end{{ c.prop_name }} = range{{ c.prop_name }}.value?.[1]
+{{~ end ~}}
+{{~ end ~}}
+  list{{ class_name }}(queryParams.value).then(response => {
+    dataList.value = proxy.handleTree(response.data, "{{ pk_field }}", "{{ parent_field }}")
+    loading.value = false
+  })
+}
+
+/** 載入上級下拉樹（含「頂層」） */
+function loadTreeOptions() {
+  return list{{ class_name }}({}).then(response => {
+    treeOptions.value = [{ {{ pk_field }}: {{ root_js }}, {{ name_field }}: "頂層", children: proxy.handleTree(response.data, "{{ pk_field }}", "{{ parent_field }}") }]
+  })
+}
+
+/** 展開／摺疊 */
+function toggleExpandAll() {
+  refreshTable.value = false
+  isExpandAll.value = !isExpandAll.value
+  nextTick(() => { refreshTable.value = true })
+}
+
+/** 取消按鈕 */
+function cancel() {
+  open.value = false
+  reset()
+}
+
+/** 表單重設 */
+function reset() {
+  form.value = {
+    {{ pk_field }}: undefined,
+    {{ parent_field }}: {{ root_js }},
+{{~ for c in form_columns ~}}
+{{~ if c.form_default != "" ~}}
+    {{ c.form_default }}
+{{~ end ~}}
+{{~ end ~}}
+  }
+  proxy.resetForm("formRef")
+}
+
+/** 搜尋按鈕操作 */
+function handleQuery() {
+  getList()
+}
+
+/** 重設按鈕操作 */
+function resetQuery() {
+{{~ for c in between_columns ~}}
+{{~ if c.is_date ~}}
+  range{{ c.prop_name }}.value = []
+{{~ end ~}}
+{{~ end ~}}
+  proxy.resetForm("queryRef")
+  handleQuery()
+}
+
+/** 新增按鈕操作 */
+function handleAdd(row) {
+  reset()
+  loadTreeOptions().then(() => {
+    if (row && row.{{ pk_field }} !== undefined) form.value.{{ parent_field }} = row.{{ pk_field }}
+    open.value = true
+    title.value = "新增{{ function_name }}"
+  })
+}
+
+/** 修改按鈕操作 */
+function handleUpdate(row) {
+  reset()
+  loadTreeOptions().then(() => get{{ class_name }}(row.{{ pk_field }})).then(response => {
+    form.value = response.data
+    if (form.value.{{ parent_field }} == null) form.value.{{ parent_field }} = {{ root_js }}
+{{~ for c in form_columns ~}}
+{{~ if c.checkbox_load != "" ~}}
+    {{ c.checkbox_load }}
+{{~ end ~}}
+{{~ end ~}}
+    open.value = true
+    title.value = "修改{{ function_name }}"
+  })
+}
+
+/** 提交按鈕 */
+function submitForm() {
+  proxy.$refs["formRef"].validate(valid => {
+    if (valid) {
+      const data = { ...form.value }
+{{~ for c in form_columns ~}}
+{{~ if c.checkbox_save != "" ~}}
+      {{ c.checkbox_save }}
+{{~ end ~}}
+{{~ end ~}}
+      if (data.{{ pk_field }} != undefined) {
+        update{{ class_name }}(data).then(() => {
+          proxy.$modal.msgSuccess("修改成功")
+          open.value = false
+          getList()
+        })
+      } else {
+        add{{ class_name }}(data).then(() => {
+          proxy.$modal.msgSuccess("新增成功")
+          open.value = false
+          getList()
+        })
+      }
+    }
+  })
+}
+
+/** 刪除按鈕操作 */
+function handleDelete(row) {
+  proxy.$modal.confirm('是否確認刪除編號為"' + row.{{ pk_field }} + '"的資料項？').then(function() {
+    return del{{ class_name }}(row.{{ pk_field }})
+  }).then(() => {
+    getList()
+    proxy.$modal.msgSuccess("刪除成功")
+  }).catch(() => {})
+}
+
+getList()
+</script>
