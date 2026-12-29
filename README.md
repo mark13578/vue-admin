@@ -1,3 +1,5 @@
+<p align="center"><img src="ui/src/assets/logo/logo.svg" alt="MarkKe logo" width="96"></p>
+
 # MarkKe 小柯後台框架
 
 小柯後台框架（MarkKe）：以 .NET 10 實作的後台管理框架，後端為 ASP.NET Core + EF Core，前端為 Vue3 + Element Plus（繁體中文）。
@@ -17,6 +19,7 @@
 | `src/MarkKe.Generator` | 程式碼產生器（Scriban 範本） |
 | `tests/MarkKe.Tests` | xUnit 整合測試（`WebApplicationFactory`） |
 | `ui/` | Vue3 前端 |
+| `ui/src/assets/logo/logo.svg` | Logo（藍色圓角底、白色 K、右上綠點；另有一份在 `ui/public/logo.svg` 作為分頁圖示） |
 
 ## 快速開始
 
@@ -124,6 +127,32 @@ dotnet test MarkKe.slnx
 ## 前端繁體化
 
 `ui/src` 已由簡體轉為繁體（OpenCC 臺灣用語 + 少量自訂詞），Element Plus 語系為 `zh-tw`。`ui/README.md`、`LICENSE`、`ui/html/ie.html` 未轉換。
+
+## 版本控制
+
+本專案使用 git，預設分支為 `main`，目前只在本機，未設定遠端。`.gitignore` 已排除不應提交的內容：
+
+- 建置輸出：`bin/`、`obj/`、`TestResults/`、`ui/node_modules/`、`ui/dist/`
+- 本機資料庫：`*.db`、`*.db-shm`、`*.db-wal`（內含帳號與密碼雜湊）
+- 上傳檔案：`src/MarkKe.Admin/uploads/`
+
+常用指令：
+
+```powershell
+git status
+git log --oneline
+git add -A
+git commit -m "說明這次改了什麼"
+```
+
+要推送到遠端時：
+
+```powershell
+git remote add origin <你的倉庫網址>
+git push -u origin main
+```
+
+> 推送前請先更換 `appsettings.json` 的 `Jwt:Secret`，以及 `appsettings.Production.json` 的資料庫範例密碼；正式環境建議改用環境變數。
 
 ## 授權
 
