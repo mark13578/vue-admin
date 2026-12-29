@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="MarkKe 小柯">
+  <defs>
+    <linearGradient id="mk-bg" x1="8" y1="4" x2="58" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4dabff"/>
+      <stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#mk-bg)"/>
+  <!-- K：一豎、兩斜；上斜筆末端的圓點像樹梢（柯＝樹木） -->
+  <g fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M22 16V48"/>
+    <path d="M22 35L41 18"/>
+    <path d="M31 28L43 48"/>
+  </g>
+  <circle cx="47" cy="15" r="5" fill="#a7f3d0"/>
+</svg>
