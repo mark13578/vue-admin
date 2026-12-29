@@ -10,8 +10,8 @@ using MarkKe.System.Services;
 
 namespace MarkKe.Admin.Controllers;
 
-public record LoginBody(string Username, string Password, string? Code, string? Uuid);
-public record RegisterBody(string? Username, string? Password, string? Code, string? Uuid);
+public record LoginBody(string Username, string Password, string? Code, string? Uuid, string? TenantCode = null);
+public record RegisterBody(string? Username, string? Password, string? Code, string? Uuid, string? TenantCode = null);
 public record UnlockBody(string? Password);
 
 [ApiController]
@@ -44,6 +44,7 @@ public class AuthController : ControllerBase
         var ajax = AjaxResult.Success();
         var captchaEnabled = await _loginService.IsCaptchaEnabledAsync();
         ajax["captchaEnabled"] = captchaEnabled;
+        ajax["tenantEnabled"] = _loginService.IsTenantEnabled;   // 登入頁據此顯示「租戶代碼」欄位
         ajax["registerEnabled"] = await _loginService.IsRegisterEnabledAsync();   // 登入頁據此顯示「立即註冊」
         if (!captchaEnabled) return Ok(ajax);
 
@@ -60,7 +61,7 @@ public class AuthController : ControllerBase
     [HttpPost("login")]
     public async Task<IActionResult> Login([FromBody] LoginBody body)
     {
-        var token = await _loginService.LoginAsync(body.Username, body.Password, body.Code, body.Uuid, HttpContext);
+        var token = await _loginService.LoginAsync(body.Username, body.Password, body.Code, body.Uuid, HttpContext, body.TenantCode);
         var ajax = AjaxResult.Success();
         ajax["token"] = token;
         return Ok(ajax);
@@ -71,7 +72,7 @@ public class AuthController : ControllerBase
     [HttpPost("register")]
     public async Task<IActionResult> Register([FromBody] RegisterBody body)
     {
-        await _loginService.RegisterAsync(body.Username, body.Password, body.Code, body.Uuid, HttpContext);
+        await _loginService.RegisterAsync(body.Username, body.Password, body.Code, body.Uuid, HttpContext, body.TenantCode);
         return Ok(AjaxResult.Success());
     }
 

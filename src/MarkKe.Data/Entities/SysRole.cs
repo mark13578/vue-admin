@@ -4,8 +4,11 @@ using System.ComponentModel.DataAnnotations.Schema;
 namespace MarkKe.Data.Entities;
 
 [Table("sys_role")]
-public class SysRole : BaseEntity
+public class SysRole : BaseEntity, ITenantEntity
 {
+    [Column("tenant_id")]
+    public long TenantId { get; set; }
+
     [Key]
     [Column("role_id")]
     public long RoleId { get; set; }

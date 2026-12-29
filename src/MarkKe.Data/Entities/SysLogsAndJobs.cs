@@ -4,8 +4,11 @@ using System.ComponentModel.DataAnnotations.Schema;
 namespace MarkKe.Data.Entities;
 
 [Table("sys_oper_log")]
-public class SysOperLog
+public class SysOperLog : ITenantEntity
 {
+    [Column("tenant_id")]
+    public long TenantId { get; set; }
+
     [Key]
     [Column("oper_id")]
     public long OperId { get; set; }
@@ -71,8 +74,11 @@ public class SysOperLog
 }
 
 [Table("sys_logininfor")]
-public class SysLogininfor
+public class SysLogininfor : ITenantEntity
 {
+    [Column("tenant_id")]
+    public long TenantId { get; set; }
+
     [Key]
     [Column("info_id")]
     public long InfoId { get; set; }

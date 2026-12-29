@@ -2,6 +2,17 @@
   <div class="register">
     <el-form ref="registerRef" :model="registerForm" :rules="registerRules" class="register-form">
       <h3 class="title">{{ title }}</h3>
+      <el-form-item prop="tenantCode" v-if="tenantEnabled">
+        <el-input
+          v-model="registerForm.tenantCode"
+          type="text"
+          size="large"
+          auto-complete="off"
+          placeholder="租戶代碼（留空為預設租戶）"
+        >
+          <template #prefix><svg-icon icon-class="international" class="el-input__icon input-icon" /></template>
+        </el-input>
+      </el-form-item>
       <el-form-item prop="username">
         <el-input 
           v-model="registerForm.username" 
@@ -88,6 +99,7 @@ const { proxy } = getCurrentInstance()
 const { registerPwdValidator } = usePasswordRule()
 
 const registerForm = ref({
+  tenantCode: "",
   username: "",
   password: "",
   confirmPassword: "",
@@ -118,6 +130,7 @@ const registerRules = {
 const codeUrl = ref("")
 const loading = ref(false)
 const captchaEnabled = ref(true)
+const tenantEnabled = ref(false)   // 後端啟用多租戶時才顯示租戶代碼欄位
 
 function handleRegister() {
   proxy.$refs.registerRef.validate(valid => {
@@ -144,6 +157,7 @@ function handleRegister() {
 function getCode() {
   getCodeImg().then(res => {
     captchaEnabled.value = res.captchaEnabled === undefined ? true : res.captchaEnabled
+    tenantEnabled.value = res.tenantEnabled === true
     if (captchaEnabled.value) {
       codeUrl.value = "data:image/gif;base64," + res.img
       registerForm.value.uuid = res.uuid

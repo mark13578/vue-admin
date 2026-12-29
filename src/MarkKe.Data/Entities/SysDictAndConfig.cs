@@ -90,8 +90,11 @@ public class SysConfig : BaseEntity
 }
 
 [Table("sys_notice")]
-public class SysNotice : BaseEntity
+public class SysNotice : BaseEntity, ITenantEntity
 {
+    [Column("tenant_id")]
+    public long TenantId { get; set; }
+
     [Key]
     [Column("notice_id")]
     public int NoticeId { get; set; }

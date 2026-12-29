@@ -26,8 +26,9 @@ const useUserStore = defineStore(
         const password = userInfo.password
         const code = userInfo.code
         const uuid = userInfo.uuid
+        const tenantCode = (userInfo.tenantCode || "").trim()
         return new Promise((resolve, reject) => {
-          login(username, password, code, uuid).then(res => {
+          login(username, password, code, uuid, tenantCode).then(res => {
             setToken(res.token)
             this.token = res.token
             useLockStore().unlockScreen()

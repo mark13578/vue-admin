@@ -2,6 +2,17 @@
   <div class="login">
     <el-form ref="loginRef" :model="loginForm" :rules="loginRules" class="login-form">
       <h3 class="title">{{ title }}</h3>
+      <el-form-item prop="tenantCode" v-if="tenantEnabled">
+        <el-input
+          v-model="loginForm.tenantCode"
+          type="text"
+          size="large"
+          auto-complete="off"
+          placeholder="租戶代碼（留空為預設租戶）"
+        >
+          <template #prefix><svg-icon icon-class="international" class="el-input__icon input-icon" /></template>
+        </el-input>
+      </el-form-item>
       <el-form-item prop="username">
         <el-input
           v-model="loginForm.username"
@@ -79,6 +90,7 @@ const router = useRouter()
 const { proxy } = getCurrentInstance()
 
 const loginForm = ref({
+  tenantCode: "",
   username: "admin",
   password: "admin123",
   rememberMe: false,
@@ -98,6 +110,8 @@ const loading = ref(false)
 const captchaEnabled = ref(true)
 // 註冊開關
 const register = ref(false)
+// 多租戶開關（後端啟用多租戶時才顯示租戶代碼欄位）
+const tenantEnabled = ref(false)
 const redirect = ref(undefined)
 
 watch(route, (newRoute) => {
@@ -110,6 +124,7 @@ function handleLogin() {
       loading.value = true
       // 勾選了需要記住密碼設定在 cookie 中設定記住使用者名稱和密碼
       if (loginForm.value.rememberMe) {
+        Cookies.set("tenantCode", loginForm.value.tenantCode || "", { expires: 30 })
         Cookies.set("username", loginForm.value.username, { expires: 30 })
         Cookies.set("password", encrypt(loginForm.value.password), { expires: 30 })
         Cookies.set("rememberMe", loginForm.value.rememberMe, { expires: 30 })
@@ -144,6 +159,7 @@ function getCode() {
   getCodeImg().then(res => {
     captchaEnabled.value = res.captchaEnabled === undefined ? true : res.captchaEnabled
     register.value = res.registerEnabled === undefined ? false : res.registerEnabled
+    tenantEnabled.value = res.tenantEnabled === true
     if (captchaEnabled.value) {
       codeUrl.value = "data:image/gif;base64," + res.img
       loginForm.value.uuid = res.uuid
@@ -152,10 +168,12 @@ function getCode() {
 }
 
 function getCookie() {
+  const tenantCode = Cookies.get("tenantCode")
   const username = Cookies.get("username")
   const password = Cookies.get("password")
   const rememberMe = Cookies.get("rememberMe")
   loginForm.value = {
+    tenantCode: tenantCode === undefined ? "" : tenantCode,
     username: username === undefined ? loginForm.value.username : username,
     password: password === undefined ? loginForm.value.password : decrypt(password),
     rememberMe: rememberMe === undefined ? false : Boolean(rememberMe)

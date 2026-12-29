@@ -4,8 +4,11 @@ using System.ComponentModel.DataAnnotations.Schema;
 namespace MarkKe.Data.Entities;
 
 [Table("sys_post")]
-public class SysPost : BaseEntity
+public class SysPost : BaseEntity, ITenantEntity
 {
+    [Column("tenant_id")]
+    public long TenantId { get; set; }
+
     [Key]
     [Column("post_id")]
     public long PostId { get; set; }

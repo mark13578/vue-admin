@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using MarkKe.Common.Abstractions;
 using MarkKe.Framework.Cache;
 using MarkKe.Framework.Security;
@@ -26,6 +27,7 @@ public static class FrameworkServiceExtensions
             services.AddSingleton<ICacheService, MemoryCacheService>();
         }
 
+        services.TryAddScoped<ITenantProvider, DbTenantProvider>();   // 延伸專案可先註冊自己的 ITenantProvider 取代
         services.AddScoped<TokenService>();
         services.AddScoped<PermissionService>();
         services.AddScoped<SysLoginService>();

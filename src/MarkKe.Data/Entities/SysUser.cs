@@ -5,8 +5,11 @@ using System.Text.Json.Serialization;
 namespace MarkKe.Data.Entities;
 
 [Table("sys_user")]
-public class SysUser : BaseEntity
+public class SysUser : BaseEntity, ITenantEntity
 {
+    [Column("tenant_id")]
+    public long TenantId { get; set; }
+
     [Key]
     [Column("user_id")]
     public long UserId { get; set; }

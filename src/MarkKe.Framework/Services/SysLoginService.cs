@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using MarkKe.Common.Abstractions;
 using MarkKe.Common.Constants;
 using MarkKe.Common.Exceptions;
@@ -17,14 +18,23 @@ public class SysLoginService
     private readonly TokenService _tokenService;
     private readonly PermissionService _permissionService;
     private readonly IEnumerable<IAuthProvider> _externalAuthProviders;
+    private readonly ITenantContext _tenantContext;
+    private readonly ITenantProvider _tenantProvider;
+    private readonly IConfiguration _config;
 
     public SysLoginService(
         MarkKeDbContext db,
         ICacheService cache,
         TokenService tokenService,
         PermissionService permissionService,
-        IEnumerable<IAuthProvider> externalAuthProviders)
+        IEnumerable<IAuthProvider> externalAuthProviders,
+        ITenantContext tenantContext,
+        ITenantProvider tenantProvider,
+        IConfiguration config)
     {
+        _tenantContext = tenantContext;
+        _tenantProvider = tenantProvider;
+        _config = config;
         _db = db;
         _cache = cache;
         _tokenService = tokenService;
@@ -32,13 +42,32 @@ public class SysLoginService
         _externalAuthProviders = externalAuthProviders;
     }
 
-    public async Task<string> LoginAsync(string username, string password, string? code, string? uuid, HttpContext? httpContext)
+    /// <summary>是否啟用多租戶（設定 Tenant:Enabled）。關閉時一律使用預設租戶，登入不需要租戶代碼。</summary>
+    public bool IsTenantEnabled => _config.GetValue("Tenant:Enabled", false);
+
+    /// <summary>
+    /// 依租戶代碼決定這個請求的租戶（登入、註冊前呼叫）。代碼空白代表預設租戶。
+    /// 租戶不存在、已停用、已到期都回同一句訊息，避免被用來探測有哪些租戶。
+    /// </summary>
+    private async Task UseTenantAsync(string? tenantCode)
+    {
+        if (!IsTenantEnabled) return;
+        var tenantCodeValue = string.IsNullOrWhiteSpace(tenantCode) ? TenantConstants.DefaultTenantCode : tenantCode;
+        var tenant = await _tenantProvider.FindByCodeAsync(tenantCodeValue);
+        if (tenant is null || !tenant.IsUsable(DateTime.UtcNow))
+            throw new ServiceException("租戶代碼不存在、已停用或已到期");
+        if (_tenantContext is TenantContext writable) writable.Use(tenant.TenantId);
+    }
+
+    public async Task<string> LoginAsync(string username, string password, string? code, string? uuid, HttpContext? httpContext, string? tenantCode = null)
     {
         bool captchaEnabled = await IsCaptchaEnabledAsync();
         if (captchaEnabled)
         {
             await ValidateCaptchaAsync(code, uuid);
         }
+
+        await UseTenantAsync(tenantCode);
 
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
         {
@@ -101,6 +130,7 @@ public class SysLoginService
         var loginUser = new LoginUser
         {
             UserId = user.UserId,
+            TenantId = user.TenantId,
             DeptId = user.DeptId,
             Permissions = perms,
             User = user
@@ -117,10 +147,11 @@ public class SysLoginService
     }
 
     /// <summary>自助註冊：需系統參數 sys.account.registerUser=true；開啟驗證碼時一併驗證。建立的帳號沒有任何角色。</summary>
-    public async Task RegisterAsync(string? username, string? password, string? code, string? uuid, HttpContext? httpContext)
+    public async Task RegisterAsync(string? username, string? password, string? code, string? uuid, HttpContext? httpContext, string? tenantCode = null)
     {
         if (!await IsRegisterEnabledAsync()) throw new ServiceException("當前系統沒有開啟註冊功能！");
         if (await IsCaptchaEnabledAsync()) await ValidateCaptchaAsync(code, uuid);
+        await UseTenantAsync(tenantCode);
 
         username = username?.Trim();
         if (string.IsNullOrEmpty(username)) throw new ServiceException("使用者帳號不能為空");

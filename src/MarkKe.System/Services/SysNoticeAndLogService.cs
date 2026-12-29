@@ -166,8 +166,13 @@ public class SysLogService
 public class SysOnlineService
 {
     private readonly ICacheService _cache;
+    private readonly ITenantContext _tenant;
 
-    public SysOnlineService(ICacheService cache) => _cache = cache;
+    public SysOnlineService(ICacheService cache, ITenantContext tenant)
+    {
+        _cache = cache;
+        _tenant = tenant;
+    }
 
     public async Task<List<object>> GetOnlineUsersAsync(string? ipaddr, string? userName)
     {
@@ -176,7 +181,7 @@ public class SysOnlineService
         foreach (var k in keys)
         {
             var user = await _cache.GetAsync<LoginUser>(k);
-            if (user is null) continue;
+            if (user is null || user.TenantId != _tenant.TenantId) continue;   // 只看得到自己租戶的線上使用者
             if (!string.IsNullOrWhiteSpace(ipaddr) && !user.Ipaddr.Contains(ipaddr)) continue;
             if (!string.IsNullOrWhiteSpace(userName) && !user.User.UserName.Contains(userName)) continue;
 
@@ -196,5 +201,10 @@ public class SysOnlineService
     }
 
     public async Task ForceLogoutAsync(string tokenId)
-        => await _cache.RemoveAsync(MarkKeConstants.LoginTokenKey + tokenId);
+    {
+        var key = MarkKeConstants.LoginTokenKey + tokenId;
+        var user = await _cache.GetAsync<LoginUser>(key);
+        if (user is null || user.TenantId != _tenant.TenantId) return;   // 不可強制登出其他租戶的人
+        await _cache.RemoveAsync(key);
+    }
 }

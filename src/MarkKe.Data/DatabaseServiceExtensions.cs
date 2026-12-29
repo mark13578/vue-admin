@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using MarkKe.Common.Abstractions;
 
 namespace MarkKe.Data;
 
@@ -12,6 +14,10 @@ public static class DatabaseServiceExtensions
         var connStr = configuration.GetConnectionString("Default")
             ?? configuration["Database:ConnectionString"]
             ?? "Data Source=markke.db";
+
+        // 目前租戶：預設實作每個請求一份。延伸專案可在呼叫 AddMarkKeDatabase 之前註冊自己的 ITenantContext 取代。
+        services.TryAddScoped<TenantContext>();
+        services.TryAddScoped<ITenantContext>(sp => sp.GetRequiredService<TenantContext>());
 
         services.AddDbContext<MarkKeDbContext>(options =>
         {

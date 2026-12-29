@@ -46,6 +46,7 @@ npm run dev
 - `ConnectionStrings:Default`：連線字串
 - `Database:AutoMigrate` / `Database:AutoSeed`：啟動時自動建表／塞入預設資料（預設皆為 `true`）
 - `Cache:Provider`：`Memory`（預設）或 `Redis`（連線字串在 `Cache:RedisConnection`；Production 設定檔預設用 Redis）
+- `Tenant:Enabled`：是否啟用多租戶（預設 `false`，見下方「多租戶」）
 
 首次啟動會自動建立資料表並塞入預設資料。想重置開發資料庫：停掉後端，刪除 `src/MarkKe.Admin/markke.db*`。
 
@@ -74,6 +75,39 @@ $env:Cache__RedisConnection="localhost:6379"
 注意：改用 Redis 後，既有的登入 token 會失效；多台部署時，`Jwt:Secret` 需設成相同的值。
 
 環境變數可覆寫設定，例如 `Database__Provider=Sqlite`、`ConnectionStrings__Default="Data Source=x.db"`。
+
+## 多租戶
+
+採「共用資料庫、資料表加 `tenant_id`」。預設關閉（`Tenant:Enabled=false`）：所有資料屬於預設租戶（編號 1、代碼 `default`），行為與單租戶完全相同，登入頁也不會出現租戶欄位。
+
+**啟用後**（`Tenant:Enabled=true`）：
+
+- 登入、註冊頁多一個「租戶代碼」欄位，不分大小寫；留空代表預設租戶。
+- 租戶不存在、已停用、已到期，登入都回同一句訊息（避免被用來探測有哪些租戶）。
+- 租戶被停用或到期後，該租戶既有的登入也會失效（租戶資訊最多快取 1 分鐘）。
+
+**哪些資料按租戶隔離**：部門、使用者、職位、角色、通知公告、操作日誌、登入紀錄。查詢由 EF Core 全域過濾自動加上 `tenant_id`；寫入自動填入目前租戶，寫入其他租戶的資料或把資料改到別的租戶會直接拒絕。線上使用者與強制登出也限定在自己的租戶。
+
+**所有租戶共用**：選單、字典、系統參數、排程、程式碼產生器、租戶本身。
+
+**既有資料庫**：啟動時自動補上 `sys_tenant` 資料表與各表的 `tenant_id` 欄位（含索引），既有資料全部歸入預設租戶，可重複執行。升級前建議先備份資料庫。
+
+**與授權系統整合**：延伸專案只需實作並註冊下列介面（定義在 `MarkKe.Common/Abstractions/Tenancy.cs`）：
+
+| 介面 | 用途 |
+|---|---|
+| `ITenantProvider` | 依租戶代碼／編號查詢租戶是否存在、啟用、到期。預設讀取 `sys_tenant`，可改為詢問授權系統 |
+| `ITenantContext` | 目前請求的租戶。預設由登入與 JWT 決定，可改由授權系統的 claim 決定 |
+| `IAuthProvider` | 外部身分驗證（原有介面） |
+
+在 `AddMarkKeDatabase` / `AddMarkKeFramework` 之前註冊自己的實作即可取代預設。
+
+**目前限制**：
+
+- 尚無租戶管理頁面與建立租戶的流程；新租戶需自行寫入 `sys_tenant`，並為它建立部門、角色與管理員。
+- 使用者編號 1 仍是「超級管理員」（擁有全部權限），但只看得到預設租戶的資料；跨租戶的平台管理員尚未實作。其他租戶的管理員要靠角色授權。
+- 排程工作以預設租戶執行。
+- 僅 SQLite 實際測試過；MySQL、SQL Server、PostgreSQL 的升級與建表語法已寫好但尚未在真實資料庫驗證。
 
 ## 測試
 

@@ -15,6 +15,7 @@ public static class DatabaseSeeder
         if (autoMigrate)
         {
             await db.Database.EnsureCreatedAsync(ct);
+            await TenantSchema.EnsureAsync(db, ct);   // 既有資料庫補上多租戶欄位與預設租戶
         }
 
         if (!autoSeed) return;

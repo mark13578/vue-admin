@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Extensions.Configuration;
+using MarkKe.Common.Abstractions;
 using MarkKe.Common.Core.Domain;
 
 namespace MarkKe.Framework.Security;
@@ -15,9 +17,24 @@ public class JwtAuthMiddleware
 
     public JwtAuthMiddleware(RequestDelegate next) => _next = next;
 
-    public async Task InvokeAsync(HttpContext context, TokenService tokenService)
+    public async Task InvokeAsync(HttpContext context, TokenService tokenService, ITenantContext tenantContext,
+        ITenantProvider tenantProvider, IConfiguration config)
     {
         var loginUser = await tokenService.GetLoginUserAsync(context);
+
+        if (loginUser is not null)
+        {
+            // 之後這個請求的所有資料庫查詢都限定在 token 所屬的租戶
+            if (tenantContext is TenantContext writable) writable.Use(loginUser.TenantId);
+
+            // 啟用多租戶時，租戶被停用或到期，既有的登入也立即失效（租戶資訊有短暫快取）
+            if (config.GetValue("Tenant:Enabled", false))
+            {
+                var tenant = await tenantProvider.FindByIdAsync(loginUser.TenantId);
+                if (tenant is null || !tenant.IsUsable(DateTime.UtcNow)) loginUser = null;
+            }
+        }
+
         if (loginUser is not null)
         {
             await tokenService.VerifyTokenAsync(loginUser);
