@@ -152,6 +152,10 @@ public class SysJob : BaseEntity
     [MaxLength(1)]
     [DefaultOnInsert("0")]
     public string Status { get; set; } = string.Empty;
+
+    /// <summary>執行這個工作時所屬的租戶（工作本身是平台共用的，由平台管理員設定）。0 或未填代表預設租戶。</summary>
+    [Column("tenant_id")]
+    public long TenantId { get; set; }
 }
 
 [Table("sys_job_log")]

@@ -386,4 +386,100 @@ public class TenantManagementTests : IClassFixture<ApiFactory>, IDisposable
         Assert.NotEqual(200, Code(j));
         Assert.Contains("尚未啟用多租戶", j.GetProperty("msg").GetString());
     }
+
+    // ------------------------------------------------------------------ 排程工作的執行租戶
+    private async Task<long> AddJobAsync(HttpClient platform, string name, long? tenantId)
+    {
+        var body = new Dictionary<string, object>
+        {
+            ["jobName"] = name, ["jobGroup"] = "DEFAULT", ["invokeTarget"] = "ryTask.ryTenantInfo",
+            ["cronExpression"] = "0 0 0 1 1 ? 2099", ["misfirePolicy"] = "3", ["concurrent"] = "1", ["status"] = "1"
+        };
+        if (tenantId is not null) body["tenantId"] = tenantId.Value;      // 沒指定就不帶欄位
+        var j = await J(await platform.PostAsJsonAsync("/monitor/job", body));
+        Assert.Equal(200, Code(j));
+        var list = await J(await platform.GetAsync($"/monitor/job/list?jobName={Uri.EscapeDataString(name)}"));
+        return list.GetProperty("rows")[0].GetProperty("jobId").GetInt64();
+    }
+
+    /// <summary>手動執行一次，等日誌出現後回傳（工作由排程器非同步執行）。</summary>
+    private static async Task<JsonElement> RunAndWaitLogAsync(HttpClient platform, long jobId, string name)
+    {
+        Assert.Equal(200, Code(await J(await platform.PutAsJsonAsync("/monitor/job/run", new { jobId }))));
+        for (var i = 0; i < 50; i++)
+        {
+            var logs = await J(await platform.GetAsync($"/monitor/jobLog/list?jobName={Uri.EscapeDataString(name)}"));
+            if (logs.GetProperty("total").GetInt32() > 0) return logs.GetProperty("rows")[0];
+            await Task.Delay(200);
+        }
+        throw new Xunit.Sdk.XunitException("工作沒有在 10 秒內留下執行日誌");
+    }
+
+    [Fact]
+    public async Task A_job_runs_inside_the_tenant_it_is_assigned_to()
+    {
+        var (platform, id) = await CreateAsync("job-co");
+
+        var jobId = await AddJobAsync(platform, "租戶工作-job-co", id);
+        var log = await RunAndWaitLogAsync(platform, jobId, "租戶工作-job-co");
+
+        Assert.Equal("0", log.GetProperty("status").GetString());
+        var message = log.GetProperty("jobMessage").GetString();
+        Assert.Contains("租戶：job-co", message);
+        Assert.Contains($"租戶 {id}：共 1 位使用者", message);          // 只看得到這個租戶的使用者（boss 一位）
+
+        // 預設租戶的工作看到的是平台自己的使用者，不是上面那個租戶的
+        var homeJob = await AddJobAsync(platform, "平台工作-job-co", null);
+        var homeLog = await RunAndWaitLogAsync(platform, homeJob, "平台工作-job-co");
+        Assert.Contains("租戶 1：共", homeLog.GetProperty("jobMessage").GetString());
+        Assert.DoesNotContain("共 1 位使用者", homeLog.GetProperty("jobMessage").GetString());
+    }
+
+    [Fact]
+    public async Task A_job_assigned_to_a_disabled_tenant_does_not_run()
+    {
+        var (platform, id) = await CreateAsync("jobstop-co");
+        var jobId = await AddJobAsync(platform, "停用租戶工作", id);
+        await platform.PutAsJsonAsync("/system/tenant/changeStatus", new { tenantId = id, status = "1" });
+
+        var log = await RunAndWaitLogAsync(platform, jobId, "停用租戶工作");
+        Assert.Equal("1", log.GetProperty("status").GetString());                      // 記為失敗
+        Assert.Contains("已停用", log.GetProperty("exceptionInfo").GetString());
+        Assert.DoesNotContain("位使用者", log.GetProperty("jobMessage").GetString());   // 沒有對該租戶的資料做任何事
+    }
+
+    [Fact]
+    public async Task Job_tenant_must_exist_defaults_to_platform_and_is_kept_when_editing()
+    {
+        var (platform, id) = await CreateAsync("jobedit-co");
+
+        var bad = await J(await platform.PostAsJsonAsync("/monitor/job", new
+        { jobName = "壞工作", jobGroup = "DEFAULT", invokeTarget = "ryTask.ryNoParams", cronExpression = "0 0 0 1 1 ? 2099", status = "1", tenantId = 99999 }));
+        Assert.NotEqual(200, Code(bad));
+        Assert.Contains("執行租戶不存在", bad.GetProperty("msg").GetString());
+
+        var noTenant = await AddJobAsync(platform, "沒指定租戶", null);
+        Assert.Equal(1, (await J(await platform.GetAsync($"/monitor/job/{noTenant}"))).GetProperty("data").GetProperty("tenantId").GetInt64());
+
+        var jobId = await AddJobAsync(platform, "改名前", id);
+        // 編輯時沒帶租戶欄位：維持原本指定的租戶，不會被悄悄改回預設
+        await platform.PutAsJsonAsync("/monitor/job", new
+        { jobId, jobName = "改名後", jobGroup = "DEFAULT", invokeTarget = "ryTask.ryNoParams", cronExpression = "0 0 0 1 1 ? 2099", status = "1" });
+        Assert.Equal(id, (await J(await platform.GetAsync($"/monitor/job/{jobId}"))).GetProperty("data").GetProperty("tenantId").GetInt64());
+    }
+
+    [Fact]
+    public async Task A_tenant_with_assigned_jobs_cannot_be_deleted_until_they_are_removed()
+    {
+        var (platform, id) = await CreateAsync("jobdel-co");
+        var jobId = await AddJobAsync(platform, "擋住刪除的工作", id);
+        await platform.PutAsJsonAsync("/system/tenant/changeStatus", new { tenantId = id, status = "1" });
+
+        var blocked = await J(await platform.DeleteAsync($"/system/tenant/{id}"));
+        Assert.NotEqual(200, Code(blocked));
+        Assert.Contains("排程工作", blocked.GetProperty("msg").GetString());
+
+        Assert.Equal(200, Code(await J(await platform.DeleteAsync($"/monitor/job/{jobId}"))));
+        Assert.Equal(200, Code(await J(await platform.DeleteAsync($"/system/tenant/{id}"))));
+    }
 }

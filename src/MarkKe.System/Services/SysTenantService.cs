@@ -251,6 +251,9 @@ public partial class SysTenantService
             ?? throw new ServiceException("租戶不存在");
         if (t.Status != MarkKeConstants.Disable) throw new ServiceException("請先停用租戶，才能刪除");
 
+        var jobs = await _db.SysJobs.CountAsync(j => j.TenantId == tenantId);
+        if (jobs > 0) throw new ServiceException($"還有 {jobs} 個排程工作指定在這個租戶下執行，請先刪除或改派這些工作");
+
         using var scope = _scopes.CreateScope();
         if (scope.ServiceProvider.GetRequiredService<ITenantContext>() is not TenantContext tc)
             throw new InvalidOperationException("目前使用自訂的 ITenantContext，無法刪除租戶");

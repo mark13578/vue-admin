@@ -100,6 +100,9 @@
                <dict-tag :options="sys_job_group" :value="scope.row.jobGroup" />
             </template>
          </el-table-column>
+         <el-table-column v-if="tenantEnabled" label="執行租戶" align="center" min-width="110" :show-overflow-tooltip="true">
+            <template #default="scope">{{ tenantName(scope.row.tenantId) }}</template>
+         </el-table-column>
          <el-table-column label="呼叫目標字串" align="center" prop="invokeTarget" :show-overflow-tooltip="true" />
          <el-table-column label="cron執行表示式" align="center" prop="cronExpression" :show-overflow-tooltip="true" />
          <el-table-column label="狀態" align="center">
@@ -156,6 +159,13 @@
                            :label="dict.label"
                            :value="dict.value"
                         ></el-option>
+                     </el-select>
+                  </el-form-item>
+               </el-col>
+               <el-col :span="12" v-if="tenantEnabled">
+                  <el-form-item label="執行租戶" prop="tenantId">
+                     <el-select v-model="form.tenantId" placeholder="請選擇" style="width: 100%">
+                        <el-option v-for="t in tenantOptions" :key="t.tenantId" :label="t.tenantName + '（' + t.tenantCode + '）'" :value="t.tenantId" />
                      </el-select>
                   </el-form-item>
                </el-col>
@@ -241,6 +251,7 @@
 <script setup name="Job">
 import Crontab from '@/components/Crontab'
 import JobDetail from './detail'
+import { listTenant, getTenantStatus } from "@/api/system/tenant"
 import { listJob, getJob, delJob, addJob, updateJob, runJob, changeJobStatus } from "@/api/monitor/job"
 
 const router = useRouter()
@@ -259,6 +270,18 @@ const title = ref("")
 const openView = ref(false)
 const openCron = ref(false)
 const expression = ref("")
+
+// 多租戶啟用時，工作可以指定要在哪個租戶下執行（執行時該租戶以外的資料都看不到）
+const tenantEnabled = ref(false)
+const tenantOptions = ref([])
+function tenantName(id) {
+  const t = tenantOptions.value.find(x => x.tenantId === id)
+  return t ? t.tenantName : (id ?? "")
+}
+getTenantStatus().then(res => {
+  tenantEnabled.value = !!(res.data && res.data.enabled)
+  if (tenantEnabled.value) listTenant({ pageNum: 1, pageSize: 100 }).then(r => { tenantOptions.value = r.rows })
+}).catch(() => {})
 
 const data = reactive({
   form: {},
@@ -300,6 +323,7 @@ function reset() {
     jobId: undefined,
     jobName: undefined,
     jobGroup: undefined,
+    tenantId: 1,
     invokeTarget: undefined,
     cronExpression: undefined,
     misfirePolicy: '1',

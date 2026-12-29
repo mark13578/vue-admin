@@ -186,9 +186,9 @@ public static class DatabaseSeeder
         await InsertWithIdentityAsync(db, "sys_job", async () =>
         {
             db.SysJobs.AddRange(
-                new SysJob { JobId = 1, JobName = "系統預設（無參數）", JobGroup = "DEFAULT", InvokeTarget = "ryTask.ryNoParams", CronExpression = "0/10 * * * * ?", MisfirePolicy = "3", Concurrent = "1", Status = "1", CreateBy = "admin", CreateTime = now },
-                new SysJob { JobId = 2, JobName = "系統預設（有參數）", JobGroup = "DEFAULT", InvokeTarget = "ryTask.ryParams('ry')", CronExpression = "0/15 * * * * ?", MisfirePolicy = "3", Concurrent = "1", Status = "1", CreateBy = "admin", CreateTime = now },
-                new SysJob { JobId = 3, JobName = "系統預設（多參數）", JobGroup = "DEFAULT", InvokeTarget = "ryTask.ryMultipleParams('ry', true, 2000L, 316.50D, 100)", CronExpression = "0/20 * * * * ?", MisfirePolicy = "3", Concurrent = "1", Status = "1", CreateBy = "admin", CreateTime = now }
+                new SysJob { JobId = 1, JobName = "系統預設（無參數）", JobGroup = "DEFAULT", InvokeTarget = "ryTask.ryNoParams", TenantId = 1, CronExpression = "0/10 * * * * ?", MisfirePolicy = "3", Concurrent = "1", Status = "1", CreateBy = "admin", CreateTime = now },
+                new SysJob { JobId = 2, JobName = "系統預設（有參數）", JobGroup = "DEFAULT", InvokeTarget = "ryTask.ryParams('ry')", TenantId = 1, CronExpression = "0/15 * * * * ?", MisfirePolicy = "3", Concurrent = "1", Status = "1", CreateBy = "admin", CreateTime = now },
+                new SysJob { TenantId = 1, JobId = 3, JobName = "系統預設（多參數）", JobGroup = "DEFAULT", InvokeTarget = "ryTask.ryMultipleParams('ry', true, 2000L, 316.50D, 100)", CronExpression = "0/20 * * * * ?", MisfirePolicy = "3", Concurrent = "1", Status = "1", CreateBy = "admin", CreateTime = now }
             );
             await db.SaveChangesAsync(ct);
         }, ct);

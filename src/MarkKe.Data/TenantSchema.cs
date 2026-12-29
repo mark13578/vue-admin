@@ -29,6 +29,11 @@ public static class TenantSchema
                 + " ON " + Quote(db, table) + " (" + Quote(db, "tenant_id") + ")", ct);
         }
 
+        // 排程工作本身是平台共用的，不做租戶過濾，只多一個「執行租戶」欄位
+        if (!await ExistsAsync(db, "sys_job", "tenant_id", ct))
+            await Execute(db, "ALTER TABLE " + Quote(db, "sys_job") + " ADD " + (db.Database.IsSqlServer() ? "" : "COLUMN ")
+                + Quote(db, "tenant_id") + " BIGINT NOT NULL DEFAULT " + TenantConstants.DefaultTenantId, ct);
+
         if (!await db.SysTenants.AnyAsync(ct))
             await InsertDefaultTenantAsync(db, ct);
     }
