@@ -50,9 +50,32 @@ function Get-HostName([string]$conn) {
     if ($conn -match '(?i)(?:^|;)\s*(?:server|host|data source|address|addr|network address)\s*=\s*([^;]+)') {
         $h = $Matches[1].Trim()
         $h = $h -replace '^(tcp:)', ''
-        return ($h -split ',')[0].Trim('[', ']', ' ')    # SQL Server 的 host,port
+        return (($h -split ',')[0] -split '\\')[0].Trim('[', ']', ' ')    # SQL Server 的 host,port 與 host\執行個體
     }
     return $null
+}
+
+$defaultPorts = @{ mysql = 3306; sqlserver = 1433; postgresql = 5432 }
+
+function Get-Port([string]$provider, [string]$conn) {
+    if ($provider -eq 'sqlserver') {
+        # Server=host,1433；具名執行個體（host\\name）靠 SQL Browser 動態決定埠，無法預檢
+        if ($conn -match '(?i)(?:^|;)\s*(?:server|data source|address|addr|network address)\s*=\s*(?:tcp:)?[^;,]*\\') { return $null }
+        if ($conn -match '(?i)(?:^|;)\s*(?:server|data source|address|addr|network address)\s*=\s*(?:tcp:)?[^;,]+,\s*(\d+)') { return [int]$Matches[1] }
+    } elseif ($conn -match '(?i)(?:^|;)\s*port\s*=\s*(\d+)') { return [int]$Matches[1] }
+    return $defaultPorts[$provider]
+}
+
+# 快速預檢：先確認伺服器的埠連得上（逾時 4 秒），連不上就立刻報錯，不必等測試逐一逾時（約 50 秒）
+function Test-Reachable([string]$hostName, [int]$port, [int]$timeoutMs = 4000) {
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        $ar = $client.BeginConnect($hostName, $port, $null, $null)
+        if (-not $ar.AsyncWaitHandle.WaitOne($timeoutMs)) { return "逾時（$($timeoutMs / 1000) 秒內沒有回應）" }
+        try { $client.EndConnect($ar) } catch { return $_.Exception.InnerException.Message }
+        return $null
+    } catch { return $_.Exception.Message }
+    finally { $client.Close() }
 }
 
 # 決定要驗證哪些資料庫
@@ -81,6 +104,21 @@ foreach ($t in $targets) {
         exit 2
     }
 }
+
+# 預檢：每個資料庫的伺服器與埠連得上嗎
+$unreachable = $false
+foreach ($t in $targets) {
+    $h = Get-HostName $t.Connection
+    $port = Get-Port $t.Provider $t.Connection
+    if (-not $h -or -not $port) { Write-Host "$($t.Provider)：無法從連線字串判斷主機或埠（可能是具名執行個體），略過連線預檢。" -ForegroundColor DarkYellow; continue }
+    $err = Test-Reachable $h $port
+    if ($err) {
+        Write-Host "$($t.Provider)：連不上 ${h}:${port} — $err" -ForegroundColor Red
+        Write-Host "  請確認資料庫已啟動、埠號正確、防火牆沒有擋住。" -ForegroundColor Red
+        $unreachable = $true
+    } else { Write-Host "$($t.Provider)：${h}:${port} 連線正常" -ForegroundColor Green }
+}
+if ($unreachable) { Write-Host "有資料庫連不上，已停止（尚未建置或執行任何測試）。" -ForegroundColor Red; exit 1 }
 
 Write-Host "建置測試專案…"
 dotnet build $solution --nologo -v quiet | Out-Null
