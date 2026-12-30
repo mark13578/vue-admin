@@ -1,5 +1,6 @@
 <template>
    <div class="app-container">
+      <TenantScopeHint what="線上使用者" />
       <el-form :model="queryParams" ref="queryRef" :inline="true">
          <el-form-item label="登入地址" prop="ipaddr">
             <el-input
@@ -58,6 +59,7 @@
 </template>
 
 <script setup name="Online">
+import TenantScopeHint from "@/components/TenantScopeHint.vue"
 import { forceLogout, list as initData } from "@/api/monitor/online"
 
 const { proxy } = getCurrentInstance()

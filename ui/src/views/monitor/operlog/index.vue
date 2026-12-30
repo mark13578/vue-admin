@@ -1,5 +1,6 @@
 <template>
    <div class="app-container">
+      <TenantScopeHint what="操作日誌" />
       <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch" label-width="68px">
          <el-form-item label="操作地址" prop="operIp">
             <el-input
@@ -154,6 +155,7 @@
 </template>
 
 <script setup name="Operlog">
+import TenantScopeHint from "@/components/TenantScopeHint.vue"
 import OperlogDetail from './detail'
 import { list, delOperlog, cleanOperlog } from "@/api/monitor/operlog"
 

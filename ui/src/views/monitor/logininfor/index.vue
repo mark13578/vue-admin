@@ -1,5 +1,6 @@
 <template>
    <div class="app-container">
+      <TenantScopeHint what="登入紀錄" />
       <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch" label-width="68px">
          <el-form-item label="登入地址" prop="ipaddr">
             <el-input
@@ -126,6 +127,7 @@
 </template>
 
 <script setup name="Logininfor">
+import TenantScopeHint from "@/components/TenantScopeHint.vue"
 import { list, delLogininfor, cleanLogininfor, unlockLogininfor } from "@/api/monitor/logininfor"
 
 const { proxy } = getCurrentInstance()
