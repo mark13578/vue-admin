@@ -20,3 +20,7 @@ ui/dist/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# 安裝程式建置輸出（發行資料夾與 Setup.exe）
+installer/build/
+installer/output/

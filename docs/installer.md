@@ -1,0 +1,78 @@
+# 伺服器安裝程式
+
+把後端（自包含）與前端打包成單一 `MarkKe-Setup-<版本>.exe`。**目標電腦不需要安裝 .NET、Node.js 或任何執行環境。**
+
+## 建置
+
+需要 .NET SDK、Node.js、[Inno Setup 6](https://jrsoftware.org/isinfo.php)（`winget install JRSoftware.InnoSetup`）。只有建置的電腦需要，目標電腦都不需要。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Version 1.0.0
+```
+
+輸出在 `installer\output\MarkKe-Setup-1.0.0.exe`（約 50 MB）。前端沒有變動時加 `-SkipUi` 可略過 npm 建置。
+
+## 安裝時選擇
+
+| 部署方式 | 做了什麼 | 動到系統的範圍 |
+|---|---|---|
+| **獨立執行** | 只複製檔案；開始功能表有「啟動 MarkKe」，手動啟動、關視窗即停止 | 最小：沒有服務、沒有防火牆規則（除非勾選） |
+| **Windows 服務**（預設） | 註冊服務 `MarkKeAdmin`（開機自動啟動、異常結束自動重啟） | 一個服務；防火牆規則可選 |
+| **IIS 網站** | 建立應用程式集區與網站 `MarkKe`（OutOfProcess） | 一個 IIS 網站與集區；**不會**替您安裝 IIS 或 Hosting Bundle，缺少時在安裝畫面就會擋下並說明 |
+
+三種方式都使用同一份自包含發行檔。IIS 模式仍需要 **ASP.NET Core Module**（隨 Hosting Bundle 安裝）；這是 IIS 的外掛，不是 .NET 執行環境。
+
+### 連接埠與憑證
+
+- **HTTP 連接埠** 留空 = **80**；**HTTPS 連接埠** 留空 = **443**，但只有提供 `.pfx` 憑證才會啟用 HTTPS。
+- 安裝時會檢查連接埠有沒有被佔用（顯示是哪個程式），升級時自己先前佔用的不算衝突。
+- IIS 模式的連接埠由網站繫結決定；憑證請在 IIS 管理員設定。
+- 前端與 API 在**同一個連接埠**：網頁在 `/`，API 在 `/prod-api/`，健康檢查在 `/health`、API 文件在 `/swagger-ui/`。
+
+### 資料放哪裡
+
+| 位置 | 內容 | 升級／解除安裝 |
+|---|---|---|
+| `C:\Program Files\MarkKe`（可自選） | 程式、`appsettings.Local.json` | 升級覆蓋程式，**保留** `appsettings.Local.json` |
+| `C:\ProgramData\MarkKe` | `data\markke.db`、`uploads\`、`backups\`、`logs\setup.log` | 升級與解除安裝時**保留**（解除安裝可選擇一併刪除） |
+
+預設用 SQLite 與記憶體快取，單機即可運作。改用 MySQL／SQL Server／PostgreSQL 或 Redis：編輯 `appsettings.Local.json`（寫法同 README「設定」），然後重新啟動服務／網站。**這個檔案升級時不會被覆蓋**；安裝程式只會補上缺少的預設值與更新連接埠，不會動您改過的內容。
+
+首次安裝會產生這台伺服器專屬的 `Jwt:Secret`，升級時保留（使用者不會被登出）。預設帳號 `admin` / `admin123`、租戶代碼 `default`，**登入後請立即修改密碼**。
+
+## 升級
+
+直接執行新版安裝程式（會預設為上次的選擇）。流程：停止服務／網站 → **備份資料庫**到 `ProgramData\MarkKe\backups`（保留最近 10 份）→ 覆蓋程式 → 啟動。新版啟動時會自動升級資料庫結構，所以備份很重要。
+
+## 靜默安裝（批次部署）
+
+以系統管理員身分執行：
+
+```powershell
+.\MarkKe-Setup-1.0.0.exe /VERYSILENT /SUPPRESSMSGBOXES /MODE=service /PORT=8080
+.\MarkKe-Setup-1.0.0.exe /VERYSILENT /MODE=service /PORT=80 /HTTPSPORT=443 /CERT=C:\certs\site.pfx /CERTPASS=xxxx /TASKS=firewall
+.\MarkKe-Setup-1.0.0.exe /VERYSILENT /MODE=iis /PORT=8081
+.\unins000.exe /VERYSILENT /DELETEDATA=1      # 解除安裝並刪除資料；不加 /DELETEDATA 則保留
+```
+
+`/MODE` 為 `standalone`、`service`、`iis`；`/DIR="D:\MarkKe"` 可指定安裝位置；`/TASKS=firewall` 開放防火牆。
+
+## 疑難排解
+
+- 記錄：`C:\ProgramData\MarkKe\logs\setup.log`（安裝與設定過程）。服務模式的執行期錯誤在「事件檢視器 > Windows 記錄 > 應用程式」。
+- 安裝完成但提示 60 秒內沒有回應：多半是資料庫連線設定有誤（檢查 `appsettings.Local.json`），或連接埠被防火牆擋住。
+- IIS 模式 500.19 / 502.5：確認已安裝 Hosting Bundle，且集區帳號對資料資料夾有寫入權限（安裝程式已設定）。
+
+## 之後加入 FQDN 與授權檔
+
+這份安裝程式為此預留了位置，只要改 `installer\MarkKe.iss`，不必動發行流程：
+
+- **授權檔**：在 `[Setup]` 加 `LicenseFile=` 即出現授權合約頁；授權金鑰檔則用 `[Files]` 複製到 `ProgramData\MarkKe`，並由後端讀取。
+- **FQDN**：在連接埠頁加一欄，寫入 `Kestrel` 憑證與（IIS 模式）網站繫結的主機名稱（`/bindings:https/*:443:fqdn`）。
+
+## 這一版沒有做的事
+
+- 沒有替目標電腦安裝 IIS 或 Hosting Bundle（刻意不碰系統功能，缺少時明確提示）。
+- 沒有自動申請憑證；HTTPS 需要自備 `.pfx`。
+- 沒有數位簽章：Windows SmartScreen 會顯示「未知的發行者」。有程式碼簽章憑證後，在 `[Setup]` 設定 `SignTool` 即可。
+- 服務與 IIS 模式需在真實環境驗證（見 CHANGELOG 的驗證狀態）。

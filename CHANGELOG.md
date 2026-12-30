@@ -21,6 +21,14 @@
 
 ## 2026-12-30
 
+### 伺服器安裝程式（Inno Setup）
+- 新增 `installer/` 與 `scripts/build-installer.ps1`：一鍵「前端建置 → 後端自包含發行 → 打包」，輸出約 50 MB 的 `MarkKe-Setup-<版本>.exe`。
+- 安裝時可選 **獨立執行／Windows 服務／IIS**；HTTP 連接埠預設 80，HTTPS（需 `.pfx`）預設 443；檢查連接埠衝突並指出佔用的程式；可選開放防火牆。
+- 資料（資料庫、上傳、備份、記錄）放 `ProgramData\MarkKe`，升級與解除安裝時保留；升級前自動備份資料庫；`appsettings.Local.json` 升級不覆蓋、只補缺值。
+- 後端可直接提供前端網頁（同一連接埠，API 走 `/prod-api`，頁面重新整理回退到 `index.html`）；沒有 `wwwroot/index.html` 時行為完全不變。新增 5 項測試。
+- 後端加入 `UseWindowsService`（服務模式）與 `appsettings.Local.json` 載入；詳見 [docs/installer.md](docs/installer.md)。
+- 驗證狀態：發行包、設定腳本（獨立／升級合併／IIS 缺件／備份）、連接埠檢查已實測；**Windows 服務與 IIS 的實際安裝尚未在真實環境驗證**（需要系統管理員權限與 IIS）。
+
 ### 多租戶預設改為啟用
 - `appsettings.json` 的 `Tenant:Enabled` 由 `false` 改為 `true`；測試的單租戶基準明確設為 `false`。
 

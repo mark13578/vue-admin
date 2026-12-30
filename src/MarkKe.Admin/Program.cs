@@ -12,6 +12,15 @@ using MarkKe.System;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// 安裝程式把本機設定（連接埠、資料庫位置、JWT 密鑰、憑證…）寫在這個檔案，升級時不會被覆蓋；不存在就略過。
+// 放在最後載入，優先於 appsettings.json／appsettings.<環境>.json，但仍可被環境變數與命令列覆寫。
+builder.Configuration.AddJsonFile(Path.Combine(AppContext.BaseDirectory, "appsettings.Local.json"), optional: true, reloadOnChange: false);
+builder.Configuration.AddEnvironmentVariables();
+builder.Configuration.AddCommandLine(args);
+
+// 以 Windows 服務執行時（sc create …）向服務管理員回報狀態並把工作目錄設為程式所在資料夾；一般執行時沒有作用
+builder.Host.UseWindowsService(o => o.ServiceName = "MarkKeAdmin");
+
 builder.Services.AddMarkKeDatabase(builder.Configuration);
 builder.Services.AddMarkKeFramework(builder.Configuration);
 builder.Services.AddMarkKeSystem();
@@ -55,6 +64,13 @@ if (autoMigrate || autoSeed)
 // 設為 Redis 卻連不上時，啟動即失敗並給明確訊息（--seed 只建表的模式不需要快取，略過）
 if (!seedOnly) await CachePing.VerifyAtStartupAsync(app.Services, app.Configuration);
 
+// 前端網頁與 API 同站台、同連接埠：安裝包把前端放在 wwwroot，後端直接提供。
+// 前端在正式環境以 /prod-api 為 API 前綴（ui/.env.production），所以這裡接受這個前綴；沒有前綴的路徑仍可用。
+// 沒有 wwwroot/index.html（開發、測試）時完全不啟用，行為不變。
+var frontendIndex = app.Environment.WebRootPath is { Length: > 0 } webRoot ? Path.Combine(webRoot, "index.html") : null;
+var hostFrontend = frontendIndex is not null && File.Exists(frontendIndex);
+if (hostFrontend) app.UsePathBase("/prod-api");
+
 app.UseSwagger();
 // 前端「系統介面」頁嵌入 /swagger-ui/index.html；使用相對路徑讓經由 /dev-api 代理時也能取得 swagger.json
 app.UseSwaggerUI(c =>
@@ -71,6 +87,30 @@ app.UseStaticFiles(new StaticFileOptions
     FileProvider = new PhysicalFileProvider(uploadsRoot),
     RequestPath = "/profile"
 });
+
+if (hostFrontend)
+{
+    app.UseDefaultFiles();
+    app.UseStaticFiles();
+
+    // 前端是單頁應用，頁面網址（如 /system/user）與 API 路由撞名，所以啟用前端時 API 只開放 /prod-api 前綴；
+    // 沒有前綴的網址一律交給前端：重新整理頁面時回傳 index.html，由前端路由處理。
+    // 例外：/health（負載平衡器探測）與 /swagger*（文件）維持原本的路徑。找不到的檔案（有副檔名）與帶 /prod-api 前綴卻不存在的 API 維持 404。
+    app.Use(async (context, next) =>
+    {
+        var path = context.Request.Path;
+        var isInfra = path.StartsWithSegments("/health") || path.StartsWithSegments("/swagger") || path.StartsWithSegments("/swagger-ui");
+        if (context.Request.PathBase.HasValue || isInfra) { await next(); return; }
+
+        if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method) || Path.HasExtension(path.Value))
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+        context.Response.ContentType = "text/html; charset=utf-8";
+        await context.Response.Body.WriteAsync(await File.ReadAllBytesAsync(frontendIndex!, context.RequestAborted), context.RequestAborted);
+    });
+}
 
 app.UseMiddleware<GlobalExceptionMiddleware>();
 app.UseCors();

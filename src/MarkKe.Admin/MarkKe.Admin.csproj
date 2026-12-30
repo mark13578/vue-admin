@@ -4,9 +4,12 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- 發行到 IIS 時由 ASP.NET Core Module 啟動程序並轉送請求（自包含發行檔搭配此模式最穩）。只影響發行時產生的 web.config -->
+    <AspNetCoreHostingModel>OutOfProcess</AspNetCoreHostingModel>
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.16" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="10.1.0" />
     <!-- 釘住間接相依（Swashbuckle 帶入 2.3.0）以修補 GHSA-v5pm-xwqc-g5wc；Swashbuckle 升級後可移除 -->
     <PackageReference Include="Microsoft.OpenApi" Version="2.7.5" />

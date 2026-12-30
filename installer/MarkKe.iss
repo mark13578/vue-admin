@@ -1,0 +1,370 @@
+﻿; 小柯後台框架（MarkKe）伺服器安裝程式 — Inno Setup 6
+; 建置：scripts\build-installer.ps1（會先發行後端與前端，再呼叫 ISCC）。
+; 靜默安裝：MarkKe-Setup.exe /VERYSILENT /MODE=service /PORT=8080 [/HTTPSPORT=443 /CERT=C:\x.pfx /CERTPASS=xxx] [/FIREWALL=1] [/DIR=...]
+;   MODE = standalone | service | iis；未指定 PORT 用 80，未指定 HTTPSPORT 但有 CERT 用 443。
+
+#ifndef AppVersion
+  #define AppVersion "1.0.0"
+#endif
+#ifndef PublishDir
+  #define PublishDir "build\publish"
+#endif
+
+#define AppName "小柯後台框架"
+#define AppId "{{6D1F5A3E-8C24-4E0B-9B57-3A1C7E52F0D4}"
+
+[Setup]
+AppId={#AppId}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppPublisher=MarkKe
+DefaultDirName={autopf}\MarkKe
+DefaultGroupName=小柯後台框架
+UninstallDisplayName={#AppName}
+OutputDir=output
+OutputBaseFilename=MarkKe-Setup-{#AppVersion}
+Compression=lzma2/normal
+SolidCompression=yes
+PrivilegesRequired=admin
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+WizardStyle=modern
+DisableProgramGroupPage=yes
+DisableReadyPage=no
+UsePreviousAppDir=yes
+CloseApplications=no
+; 之後加入授權檔：把 LicenseFile= 指到授權合約文字檔即可出現「授權合約」頁；FQDN 在 [Code] 的連接埠頁加一欄。
+
+[Languages]
+Name: "zhtw"; MessagesFile: "languages\ChineseTraditional.isl"
+
+[Tasks]
+Name: "firewall"; Description: "在 Windows 防火牆開放上面的連接埠（讓其他電腦可連線）"; GroupDescription: "網路："; Check: NeedsFirewallTask
+
+[Files]
+Source: "{#PublishDir}\*"; DestDir: "{app}"; Excludes: "appsettings.Local.json,appsettings.Local.json.bad,*.pdb"; Flags: recursesubdirs ignoreversion createallsubdirs
+Source: "scripts\Configure-MarkKe.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "scripts\Stop-MarkKe.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "scripts\Remove-MarkKe.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "scripts\Test-Port.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "scripts\Test-Port.ps1"; DestDir: "{tmp}"; Flags: dontcopy
+Source: "files\start-markke.cmd"; DestDir: "{app}"; Flags: ignoreversion; Check: IsStandalone
+
+[Dirs]
+Name: "{commonappdata}\MarkKe"; Flags: uninsneveruninstall
+
+[INI]
+Filename: "{app}\開啟 MarkKe 後台.url"; Section: "InternetShortcut"; Key: "URL"; String: "{code:GetOpenUrl}"
+
+[Icons]
+Name: "{group}\開啟 MarkKe 後台"; Filename: "{app}\開啟 MarkKe 後台.url"
+Name: "{group}\啟動 MarkKe（獨立執行）"; Filename: "{app}\start-markke.cmd"; WorkingDir: "{app}"; Check: IsStandalone
+Name: "{group}\資料與記錄資料夾"; Filename: "{commonappdata}\MarkKe"
+Name: "{group}\解除安裝"; Filename: "{uninstallexe}"
+
+[Registry]
+Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "InstallDir"; ValueData: "{app}"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "Version"; ValueData: "{#AppVersion}"
+Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "Mode"; ValueData: "{code:GetModeName}"
+Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "Port"; ValueData: "{code:GetPortStr}"
+Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "HttpsPort"; ValueData: "{code:GetHttpsPortStr}"
+Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "CertPath"; ValueData: "{code:GetCertPath}"
+
+[UninstallDelete]
+Type: files; Name: "{app}\開啟 MarkKe 後台.url"
+Type: filesandordirs; Name: "{app}\scripts"
+
+[Code]
+const
+  RegKey = 'Software\MarkKe\Server';
+
+var
+  ModePage: TInputOptionWizardPage;
+  PortPage: TInputQueryWizardPage;
+  ConfigFailed: Boolean;
+
+// ---------- 取值（命令列參數 > 上次安裝的設定 > 預設值）----------
+function PrevValue(Name: String): String;
+begin
+  if not RegQueryStringValue(HKLM, RegKey, Name, Result) then Result := '';
+end;
+
+function ParamOr(ParamName, RegName, Default: String): String;
+begin
+  Result := ExpandConstant('{param:' + ParamName + '|}');
+  if Result = '' then Result := PrevValue(RegName);
+  if Result = '' then Result := Default;
+end;
+
+function ModeIndex: Integer;
+begin
+  Result := 1;                                   // 預設：Windows 服務
+  if Assigned(ModePage) then
+  begin
+    if ModePage.Values[0] then Result := 0
+    else if ModePage.Values[2] then Result := 2;
+  end;
+end;
+
+function GetModeName(Param: String): String;
+begin
+  case ModeIndex of
+    0: Result := 'standalone';
+    2: Result := 'iis';
+  else
+    Result := 'service';
+  end;
+end;
+
+function IsStandalone: Boolean; begin Result := ModeIndex = 0; end;
+function NeedsFirewallTask: Boolean; begin Result := ModeIndex <> 2; end;
+
+function GetPort: Integer;
+var s: String;
+begin
+  s := Trim(PortPage.Values[0]);
+  if s = '' then Result := 80 else Result := StrToIntDef(s, -1);
+end;
+
+function GetCertPath(Param: String): String;
+begin
+  Result := Trim(PortPage.Values[2]);
+end;
+
+function GetHttpsPort: Integer;
+var s: String;
+begin
+  if (ModeIndex = 2) or (GetCertPath('') = '') then begin Result := 0; Exit; end;
+  s := Trim(PortPage.Values[1]);
+  if s = '' then Result := 443 else Result := StrToIntDef(s, -1);
+end;
+
+function GetPortStr(Param: String): String;      begin Result := IntToStr(GetPort); end;
+function GetHttpsPortStr(Param: String): String; begin Result := IntToStr(GetHttpsPort); end;
+
+function GetOpenUrl(Param: String): String;
+begin
+  if (GetHttpsPort > 0) then
+  begin
+    Result := 'https://localhost';
+    if GetHttpsPort <> 443 then Result := Result + ':' + IntToStr(GetHttpsPort);
+  end else
+  begin
+    Result := 'http://localhost';
+    if GetPort <> 80 then Result := Result + ':' + IntToStr(GetPort);
+  end;
+end;
+
+function DataDir: String;
+begin
+  Result := ExpandConstant('{commonappdata}\MarkKe');
+end;
+
+function Ps: String;
+begin
+  Result := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+end;
+
+// ---------- 嚮導頁面 ----------
+procedure InitializeWizard;
+var m: String;
+begin
+  ModePage := CreateInputOptionPage(wpSelectDir, '部署方式', '請選擇伺服器的執行方式',
+    '三種方式都已內含 .NET 執行環境（自包含），目標電腦不需要另外安裝 .NET。可以之後重新執行安裝程式切換。', True, False);
+  ModePage.Add('獨立執行 — 不註冊服務、不動系統設定，需要時從開始功能表手動啟動。適合試用、示範與開發。');
+  ModePage.Add('Windows 服務（建議）— 開機自動啟動、背景執行、異常結束自動重啟。不需要 IIS。');
+  ModePage.Add('IIS 網站 — 掛在這台電腦既有的 IIS。需要已安裝 IIS 與 ASP.NET Core Hosting Bundle；安裝程式不會替您安裝它們。');
+  m := ParamOr('MODE', 'Mode', 'service');
+  if SameText(m, 'standalone') then ModePage.Values[0] := True
+  else if SameText(m, 'iis') then ModePage.Values[2] := True
+  else ModePage.Values[1] := True;
+
+  PortPage := CreateInputQueryPage(ModePage.ID, '連接埠與憑證',
+    '設定使用者連線的連接埠', '連接埠未填寫時：HTTP 使用 80、HTTPS 使用 443。HTTPS 需要憑證；沒有憑證就只啟用 HTTP。IIS 模式的憑證請直接在 IIS 管理員的網站繫結設定。');
+  PortPage.Add('HTTP 連接埠（留空 = 80）：', False);
+  PortPage.Add('HTTPS 連接埠（留空 = 443，只有提供憑證才啟用）：', False);
+  PortPage.Add('HTTPS 憑證檔（.pfx，選填）：', False);
+  PortPage.Add('憑證密碼（選填；升級時留空表示沿用）：', True);
+  PortPage.Values[0] := ParamOr('PORT', 'Port', '');
+  PortPage.Values[1] := ParamOr('HTTPSPORT', 'HttpsPort', '');
+  PortPage.Values[2] := ParamOr('CERT', 'CertPath', '');
+  PortPage.Values[3] := ExpandConstant('{param:CERTPASS|}');
+  if PortPage.Values[0] = '80' then PortPage.Values[0] := '';
+  if PortPage.Values[1] = '0' then PortPage.Values[1] := '';
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+var i: Integer;
+begin
+  if CurPageID = PortPage.ID then
+    for i := 1 to 3 do PortPage.Edits[i].Enabled := ModeIndex <> 2;
+end;
+
+// ---------- 驗證 ----------
+function PortInUse(Port: Integer; var Who: String): Boolean;
+var rc: Integer; res: AnsiString; resFile: String;
+begin
+  Result := False;
+  ExtractTemporaryFile('Test-Port.ps1');
+  resFile := ExpandConstant('{tmp}\port-result.txt');
+  if Exec(Ps, '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\Test-Port.ps1') + '" -Port ' + IntToStr(Port) +
+          ' -Mode ' + GetModeName('') + ' -ResultFile "' + resFile + '"', '', SW_HIDE, ewWaitUntilTerminated, rc) then
+  begin
+    if rc = 1 then
+    begin
+      Result := True;
+      if LoadStringFromFile(resFile, res) then Who := Trim(String(res));
+    end;
+  end;
+end;
+
+function ValidateSettings(var Err: String): Boolean;
+var p, hp: Integer; who, cert: String;
+begin
+  Result := False;
+  if ModeIndex = 2 then
+  begin
+    if not FileExists(ExpandConstant('{sys}\inetsrv\appcmd.exe')) then
+    begin Err := '這台電腦沒有安裝 IIS。請先安裝 IIS（Windows 功能 > Internet Information Services），或改選「Windows 服務」。'; Exit; end;
+    if not FileExists(ExpandConstant('{commonpf64}\IIS\Asp.Net Core Module\V2\aspnetcorev2.dll')) then
+    begin Err := '找不到 ASP.NET Core Module。IIS 需要它才能執行 ASP.NET Core 網站，它隨「ASP.NET Core Hosting Bundle」安裝。' + #13#10 + #13#10 + '請安裝 Hosting Bundle，或改選「Windows 服務」。'; Exit; end;
+  end;
+
+  p := GetPort;
+  if (p < 1) or (p > 65535) then begin Err := 'HTTP 連接埠必須是 1 到 65535 的數字。'; Exit; end;
+
+  cert := GetCertPath('');
+  if ModeIndex <> 2 then
+  begin
+    if (cert = '') and (Trim(PortPage.Values[1]) <> '') then
+    begin Err := '填了 HTTPS 連接埠但沒有提供憑證檔。請提供 .pfx 憑證，或把 HTTPS 連接埠清空。'; Exit; end;
+    if cert <> '' then
+    begin
+      if not FileExists(cert) then begin Err := '找不到憑證檔：' + cert; Exit; end;
+      hp := GetHttpsPort;
+      if (hp < 1) or (hp > 65535) then begin Err := 'HTTPS 連接埠必須是 1 到 65535 的數字。'; Exit; end;
+      if hp = p then begin Err := 'HTTP 與 HTTPS 不能使用同一個連接埠。'; Exit; end;
+    end;
+  end;
+
+  if PortInUse(p, who) then
+  begin
+    Err := '連接埠 ' + IntToStr(p) + ' 已被其他程式使用：' + who + '。' + #13#10 + #13#10 + '請改用其他連接埠，或先停止該程式。';
+    Exit;
+  end;
+  if (GetHttpsPort > 0) and PortInUse(GetHttpsPort, who) then
+  begin
+    Err := '連接埠 ' + IntToStr(GetHttpsPort) + ' 已被其他程式使用：' + who + '。' + #13#10 + #13#10 + '請改用其他連接埠，或先停止該程式。';
+    Exit;
+  end;
+  Result := True;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var err: String;
+begin
+  Result := True;
+  if CurPageID = PortPage.ID then
+  begin
+    if not ValidateSettings(err) then begin MsgBox(err, mbError, MB_OK); Result := False; end;
+  end;
+end;
+
+// ---------- 安裝前：升級時先停止舊版並備份資料庫；靜默安裝在這裡補驗證 ----------
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var err, prevDir, ver: String; rc: Integer;
+begin
+  Result := '';
+  if not ValidateSettings(err) then begin Result := err; Exit; end;
+
+  prevDir := PrevValue('InstallDir');
+  if prevDir = '' then prevDir := ExpandConstant('{app}');
+  ver := PrevValue('Version');
+  if DirExists(prevDir + '\scripts') or FileExists(prevDir + '\MarkKe.Admin.exe') then
+  begin
+    // 舊版的停止腳本可能不存在（第一版）：改用新版內含的腳本，先暫存到 {tmp}
+    ExtractTemporaryFile('Test-Port.ps1');
+    if FileExists(prevDir + '\scripts\Stop-MarkKe.ps1') then
+      Exec(Ps, '-NoProfile -ExecutionPolicy Bypass -File "' + prevDir + '\scripts\Stop-MarkKe.ps1" -AppDir "' + prevDir + '" -DataDir "' + DataDir +
+           '" -Version "' + ver + '"', '', SW_HIDE, ewWaitUntilTerminated, rc);
+  end;
+end;
+
+// ---------- 安裝後設定 ----------
+procedure RunConfigure;
+var lines: TArrayOfString; argsFile: String; rc: Integer; fw: String;
+begin
+  argsFile := ExpandConstant('{tmp}\markke-setup.args');
+  if WizardIsTaskSelected('firewall') and (ModeIndex <> 2) then fw := '1' else fw := '0';
+  SetArrayLength(lines, 9);
+  lines[0] := 'AppDir=' + ExpandConstant('{app}');
+  lines[1] := 'DataDir=' + DataDir;
+  lines[2] := 'Mode=' + GetModeName('');
+  lines[3] := 'Port=' + IntToStr(GetPort);
+  lines[4] := 'HttpsPort=' + IntToStr(GetHttpsPort);
+  lines[5] := 'CertPath=' + GetCertPath('');
+  lines[6] := 'CertPassword=' + PortPage.Values[3];
+  lines[7] := 'Firewall=' + fw;
+  lines[8] := 'Version={#AppVersion}';
+  SaveStringsToUTF8File(argsFile, lines, False);
+  WizardForm.StatusLabel.Caption := '正在設定伺服器（服務／網站／防火牆），並等待啟動...';
+  WizardForm.Repaint;
+  try
+    if not Exec(Ps, '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\scripts\Configure-MarkKe.ps1') + '" -ArgsFile "' + argsFile + '"',
+                '', SW_HIDE, ewWaitUntilTerminated, rc) then rc := 1;
+  finally
+    DeleteFile(argsFile);                       // 內含憑證密碼，用完立刻刪除
+  end;
+  if rc = 2 then
+  begin
+    ConfigFailed := True;
+    SuppressibleMsgBox('已安裝並設定，但伺服器在 60 秒內沒有回應健康檢查。' + #13#10 + #13#10 +
+      '請查看記錄：' + DataDir + '\logs\setup.log' + #13#10 + '服務模式也可在「事件檢視器 > Windows 記錄 > 應用程式」查看錯誤。', mbError, MB_OK, IDOK);
+  end else if rc <> 0 then
+  begin
+    ConfigFailed := True;
+    SuppressibleMsgBox('檔案已安裝，但伺服器設定失敗。' + #13#10 + #13#10 + '請查看記錄：' + DataDir + '\logs\setup.log' + #13#10 +
+      '修正問題後可重新執行安裝程式。', mbError, MB_OK, IDOK);
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then RunConfigure;
+end;
+
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+var s: String;
+begin
+  case ModeIndex of
+    0: s := '獨立執行（手動啟動）';
+    2: s := 'IIS 網站';
+  else
+    s := 'Windows 服務';
+  end;
+  Result := MemoDirInfo + NewLine + NewLine +
+            '部署方式：' + NewLine + Space + s + NewLine + NewLine +
+            '連接埠：' + NewLine + Space + 'HTTP ' + IntToStr(GetPort);
+  if GetHttpsPort > 0 then Result := Result + '，HTTPS ' + IntToStr(GetHttpsPort) else if ModeIndex <> 2 then Result := Result + '（未提供憑證，不啟用 HTTPS）';
+  Result := Result + NewLine + NewLine + '資料位置（升級與解除安裝時保留）：' + NewLine + Space + DataDir;
+  if MemoTasksInfo <> '' then Result := Result + NewLine + NewLine + MemoTasksInfo;
+end;
+
+// ---------- 解除安裝 ----------
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var rc: Integer; delData: String;
+begin
+  if CurUninstallStep = usUninstall then
+  begin
+    delData := '';
+    if UninstallSilent then
+    begin
+      if ExpandConstant('{param:DELETEDATA|0}') = '1' then delData := ' -DeleteData';
+    end else if MsgBox('要同時刪除資料嗎？' + #13#10 + #13#10 + '包含資料庫、上傳的檔案、備份與記錄：' + #13#10 + ExpandConstant('{commonappdata}\MarkKe') + #13#10 + #13#10 +
+                       '選「否」會保留資料，之後重新安裝可以接續使用。', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+      delData := ' -DeleteData';
+    Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+         '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\scripts\Remove-MarkKe.ps1') + '" -AppDir "' + ExpandConstant('{app}') + '" -DataDir "' +
+         ExpandConstant('{commonappdata}\MarkKe') + '"' + delData, '', SW_HIDE, ewWaitUntilTerminated, rc);
+  end;
+end;
