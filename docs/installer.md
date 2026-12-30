@@ -75,4 +75,4 @@ powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Version 1.
 - 沒有替目標電腦安裝 IIS 或 Hosting Bundle（刻意不碰系統功能，缺少時明確提示）。
 - 沒有自動申請憑證；HTTPS 需要自備 `.pfx`。
 - 沒有數位簽章：Windows SmartScreen 會顯示「未知的發行者」。有程式碼簽章憑證後，在 `[Setup]` 設定 `SignTool` 即可。
-- 服務與 IIS 模式需在真實環境驗證（見 CHANGELOG 的驗證狀態）。
+- IIS 模式尚未在真實環境驗證（服務模式已實機驗證），見 CHANGELOG。
