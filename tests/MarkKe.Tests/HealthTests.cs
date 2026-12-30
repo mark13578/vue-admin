@@ -217,22 +217,12 @@ public class HealthPageTests : IClassFixture<ApiFactory>
     }
 
     // ------------------------------------------------------------------ 既有資料庫升級
-    private static async Task<MarkKe.Data.MarkKeDbContext> NewDbAsync(string file)
-    {
-        var opts = new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<MarkKe.Data.MarkKeDbContext>()
-            .UseSqlite($"Data Source={file}").Options;
-        var db = new MarkKe.Data.MarkKeDbContext(opts);
-        await MarkKe.Data.DatabaseSeeder.InitializeAsync(db);
-        return db;
-    }
-
     [Fact]
     public async Task Existing_database_without_the_menu_gets_it_added_once_and_disabled_state_is_respected()
     {
-        var file = Path.Combine(Path.GetTempPath(), $"upgrade-{Guid.NewGuid():N}.db");
-        try
+        using var target = TestDatabase.Create();
         {
-            await using var db = await NewDbAsync(file);
+            await using var db = await target.OpenSeededAsync();
             // 模擬「舊版建立的資料庫」：沒有健康狀態選單
             await db.SysRoleMenus.Where(r => r.MenuId == 118).ExecuteDeleteAsync();
             await db.SysMenus.Where(m => m.MenuId == 118).ExecuteDeleteAsync();
@@ -254,20 +244,14 @@ public class HealthPageTests : IClassFixture<ApiFactory>
             await MarkKe.Data.DatabaseSeeder.InitializeAsync(db);
             Assert.Equal("1", (await db.SysMenus.AsNoTracking().SingleAsync(m => m.MenuId == 118)).Status);
         }
-        finally
-        {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            foreach (var f in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(file) + "*")) File.Delete(f);
-        }
     }
 
     [Fact]
     public async Task Upgrade_does_not_touch_roles_that_cannot_see_server_monitor()
     {
-        var file = Path.Combine(Path.GetTempPath(), $"upgrade-{Guid.NewGuid():N}.db");
-        try
+        using var target = TestDatabase.Create();
         {
-            await using var db = await NewDbAsync(file);
+            await using var db = await target.OpenSeededAsync();
             await db.SysRoleMenus.Where(r => r.MenuId == 118 || r.MenuId == 112).ExecuteDeleteAsync();
             await db.SysMenus.Where(m => m.MenuId == 118).ExecuteDeleteAsync();
             db.ChangeTracker.Clear();
@@ -275,11 +259,6 @@ public class HealthPageTests : IClassFixture<ApiFactory>
             await MarkKe.Data.DatabaseSeeder.InitializeAsync(db);
             Assert.True(await db.SysMenus.AnyAsync(m => m.MenuId == 118));
             Assert.False(await db.SysRoleMenus.AnyAsync(r => r.MenuId == 118));   // 角色 2 沒有 112 → 不自動授權
-        }
-        finally
-        {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            foreach (var f in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(file) + "*")) File.Delete(f);
         }
     }
 }

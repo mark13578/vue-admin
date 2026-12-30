@@ -9,10 +9,10 @@ using MarkKe.Data;
 
 namespace MarkKe.Tests;
 
-/// <summary>每個測試類別使用獨立的暫存 SQLite 資料庫，並關閉驗證碼。</summary>
+/// <summary>每個測試類別使用獨立的暫存資料庫（預設 SQLite，可用環境變數改成其他資料庫，見 <see cref="TestDatabase"/>），並關閉驗證碼。</summary>
 public sealed class ApiFactory : WebApplicationFactory<Program>
 {
-    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"markke-test-{Guid.NewGuid():N}.db");
+    private readonly TestDatabase _database = TestDatabase.Create();
 
     public string GeneratorRoot { get; } = Path.Combine(Path.GetTempPath(), $"markke-gen-{Guid.NewGuid():N}");
     private readonly string _uploadDir = Path.Combine(Path.GetTempPath(), $"markke-upload-{Guid.NewGuid():N}");
@@ -20,7 +20,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Development");
-        builder.UseSetting("ConnectionStrings:Default", $"Data Source={_dbPath}");
+        builder.UseSetting("Database:Provider", _database.ProviderName);
+        builder.UseSetting("ConnectionStrings:Default", _database.ConnectionString);
         builder.UseSetting("Upload:Root", _uploadDir);
         builder.UseSetting("Generator:OutputRoot", GeneratorRoot);
         builder.UseSetting("Database:AutoMigrate", "true");
@@ -48,7 +49,6 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         base.Dispose(disposing);
         try { if (Directory.Exists(_uploadDir)) Directory.Delete(_uploadDir, true); } catch { }
         try { if (Directory.Exists(GeneratorRoot)) Directory.Delete(GeneratorRoot, true); } catch { }
-        foreach (var f in new[] { _dbPath, _dbPath + "-wal", _dbPath + "-shm" })
-            try { File.Delete(f); } catch { /* 忽略暫存檔清理失敗 */ }
+        _database.Dispose();
     }
 }

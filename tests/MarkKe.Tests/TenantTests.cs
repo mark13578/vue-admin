@@ -249,10 +249,9 @@ public class TenantTests : IClassFixture<ApiFactory>, IDisposable
     [Fact]
     public async Task Legacy_database_without_tenant_columns_is_upgraded_and_keeps_its_data()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"markke-legacy-{Guid.NewGuid():N}.db");
-        try
+        using var target = TestDatabase.Create();
         {
-            var options = new DbContextOptionsBuilder<MarkKeDbContext>().UseSqlite($"Data Source={path}").Options;
+            var options = target.Options();
 
             await using (var db = new MarkKeDbContext(options))
             {
@@ -262,11 +261,11 @@ public class TenantTests : IClassFixture<ApiFactory>, IDisposable
 #pragma warning disable EF1002 // 資料表名稱來自程式內的常數清單，不是外部輸入
                 foreach (var table in MarkKeDbContext.TenantScopedTables)
                 {
-                    await db.Database.ExecuteSqlRawAsync($"DROP INDEX \"{MarkKeDbContext.TenantIndexName(table)}\"");
-                    await db.Database.ExecuteSqlRawAsync($"ALTER TABLE \"{table}\" DROP COLUMN \"tenant_id\"");
+                    await db.Database.ExecuteSqlRawAsync(TestDatabase.DropIndexSql(MarkKeDbContext.TenantIndexName(table), table));
+                    await db.Database.ExecuteSqlRawAsync($"ALTER TABLE {TestDatabase.Q(table)} DROP COLUMN {TestDatabase.Q("tenant_id")}");
                 }
+                await db.Database.ExecuteSqlRawAsync($"DROP TABLE {TestDatabase.Q("sys_tenant")}");
 #pragma warning restore EF1002
-                await db.Database.ExecuteSqlRawAsync("DROP TABLE \"sys_tenant\"");
                 await db.Database.ExecuteSqlRawAsync("ALTER TABLE sys_job DROP COLUMN tenant_id");
 
                 // 舊版沒有「租戶管理」選單（編號 119、1100–1104）
@@ -300,12 +299,6 @@ public class TenantTests : IClassFixture<ApiFactory>, IDisposable
                 Assert.Equal(1, await db.SysTenants.CountAsync());
                 Assert.Equal(6, await db.SysMenus.CountAsync(m => m.MenuId == 119 || (m.MenuId >= 1100 && m.MenuId <= 1104)));
             }
-        }
-        finally
-        {
-            SqliteConnection.ClearAllPools();
-            foreach (var f in new[] { path, path + "-wal", path + "-shm" })
-                try { File.Delete(f); } catch { /* 忽略暫存檔清理失敗 */ }
         }
     }
 }

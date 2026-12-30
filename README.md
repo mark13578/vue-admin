@@ -135,7 +135,7 @@ $env:Cache__RedisConnection="localhost:6379"
 **目前限制**：
 
 - 使用者編號 1 是平台「超級管理員」（擁有全部權限），平時只看得到預設租戶的資料，要看別的租戶需「進入」；沒有同時看所有租戶資料的彙總視圖。其他租戶的管理員要靠角色授權。
-- 僅 SQLite 實際測試過；MySQL、SQL Server、PostgreSQL 的升級與建表語法已寫好但尚未在真實資料庫驗證。
+- 僅 SQLite 實際測試過；MySQL、SQL Server、PostgreSQL 的升級與建表語法已寫好但尚未在真實資料庫驗證。同一套測試可指向這三種資料庫，驗證腳本與步驟見 [docs/verify-databases.md](docs/verify-databases.md)。
 
 ## 測試
 
@@ -143,7 +143,7 @@ $env:Cache__RedisConnection="localhost:6379"
 dotnet test MarkKe.slnx
 ```
 
-每個測試類別使用獨立的暫存 SQLite 資料庫，不會動到開發資料庫。若後端正在執行，DLL 會被鎖住導致建置失敗，請先停止後端。
+每個測試類別使用獨立的暫存 SQLite 資料庫，不會動到開發資料庫。要改用 MySQL、SQL Server 或 PostgreSQL 跑同一套測試，請看 [docs/verify-databases.md](docs/verify-databases.md)（`scripts/verify-databases.ps1`）。若後端正在執行，DLL 會被鎖住導致建置失敗，請先停止後端。
 
 ## 功能
 
