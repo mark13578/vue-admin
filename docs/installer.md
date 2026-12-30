@@ -29,6 +29,17 @@ powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Version 1.
 - IIS 模式的連接埠由網站繫結決定；憑證請在 IIS 管理員設定。
 - 前端與 API 在**同一個連接埠**：網頁在 `/`，API 在 `/prod-api/`，健康檢查在 `/health`、API 文件在 `/swagger-ui/`。
 
+### 資料庫
+
+安裝畫面可選 **SQLite（預設，內建、不需另外安裝）／MySQL（MariaDB）／SQL Server／PostgreSQL**。選非 SQLite 時填伺服器位址、連接埠（自動帶入該資料庫的預設值）、資料庫名稱、帳號與密碼，安裝程式會組好連線字串寫進 `appsettings.Local.json`。
+
+- 按「下一步」時會測試伺服器的連接埠連不連得上（只確認網路可達，不驗證帳密；帳密錯誤會在安裝最後的健康檢查看到，並指向記錄檔）。
+- 資料庫伺服器要自備並已啟動；第一次啟動會自動建表並匯入初始資料，所以帳號需要有建立資料表的權限。
+- SQL Server 帳號留空 = Windows 整合驗證（服務模式以 SYSTEM 執行，通常沒有權限，建議用 SQL 帳號）；具名執行個體主機填 `主機\執行個體`。
+- 升級時預設帶入上次的選擇，**密碼留空表示沿用**現有密碼。切回 SQLite 不會刪除舊資料庫的資料。
+- 位址、名稱、帳號、密碼不能含分號（`;`）；有需要請安裝後直接編輯 `appsettings.Local.json`。
+- Redis 快取、多執行個體等進階設定仍然是編輯 `appsettings.Local.json`。
+
 ### 資料放哪裡
 
 | 位置 | 內容 | 升級／解除安裝 |
@@ -54,6 +65,12 @@ powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Version 1.
 .\MarkKe-Setup-1.0.0.exe /VERYSILENT /MODE=iis /PORT=8081
 .\unins000.exe /VERYSILENT /DELETEDATA=1      # 解除安裝並刪除資料；不加 /DELETEDATA 則保留
 ```
+
+```powershell
+.\MarkKe-Setup-1.0.1.exe /VERYSILENT /MODE=service /PORT=80 /DBPROVIDER=MySql /DBHOST=db01 /DBPORT=3306 /DBNAME=markke /DBUSER=markke /DBPASS=xxxx
+```
+
+資料庫參數：`/DBPROVIDER`（`Sqlite`、`MySql`、`SqlServer`、`PostgreSql`）、`/DBHOST`、`/DBPORT`、`/DBNAME`、`/DBUSER`、`/DBPASS`。
 
 `/MODE` 為 `standalone`、`service`、`iis`；`/DIR="D:\MarkKe"` 可指定安裝位置；`/TASKS=firewall` 開放防火牆。
 

@@ -19,6 +19,8 @@ $httpsPort = if ($a.HttpsPort) { [int]$a.HttpsPort } else { 0 }
 $certPath = $a.CertPath
 $certPass = $a.CertPassword
 $firewall = $a.Firewall -eq '1'
+$dbProvider = $a.DbProvider               # Sqlite | MySql | SqlServer | PostgreSql；空白 = 不動資料庫設定
+$dbHost = $a.DbHost; $dbPort = $a.DbPort; $dbName = $a.DbName; $dbUser = $a.DbUser; $dbPass = $a.DbPassword
 $svcName  = 'MarkKeAdmin'
 $siteName = 'MarkKe'
 $ruleName = 'MarkKe Server'
@@ -54,6 +56,29 @@ try {
         $parent = Get-Node $root ($path.Substring(0, $path.LastIndexOf(':'))) $true
         $leaf = $path.Substring($path.LastIndexOf(':') + 1)
         if ($null -eq $parent.PSObject.Properties[$leaf]) { $parent | Add-Member -NotePropertyName $leaf -NotePropertyValue $value }
+    }
+
+    # 資料庫：安裝畫面有選才處理。非 SQLite 時每次依畫面重組連線字串（密碼留空代表沿用現有密碼）；
+    # SQLite 且原本就是 SQLite 時保留現有連線字串（可能是使用者自訂的檔案位置）。
+    if ($dbProvider) {
+        $curProv = if ($cfg.PSObject.Properties['Database'] -and $cfg.Database.PSObject.Properties['Provider']) { $cfg.Database.Provider } else { $null }
+        $curConn = if ($cfg.PSObject.Properties['ConnectionStrings'] -and $cfg.ConnectionStrings.PSObject.Properties['Default']) { $cfg.ConnectionStrings.Default } else { $null }
+        if ($dbProvider -eq 'Sqlite') {
+            if ($curProv -ne 'Sqlite' -or -not $curConn) { $conn = "Data Source=" + (Join-Path $dataDir 'data\markke.db') } else { $conn = $curConn }
+        } else {
+            if (-not $dbPass -and $curProv -eq $dbProvider -and $curConn -match '(?i)(?:Pwd|Password)=([^;]*)') { $dbPass = $Matches[1] }   # 升級不必重填密碼
+            switch ($dbProvider) {
+                'MySql'      { $conn = "Server=$dbHost;Port=$dbPort;Database=$dbName;Uid=$dbUser;Pwd=$dbPass;CharSet=utf8mb4;" }
+                'SqlServer'  { $srv = if ($dbHost -match '\\') { $dbHost } else { "$dbHost,$dbPort" }
+                               $conn = if ($dbUser) { "Server=$srv;Database=$dbName;User Id=$dbUser;Password=$dbPass;TrustServerCertificate=True;" } else { "Server=$srv;Database=$dbName;Integrated Security=True;TrustServerCertificate=True;" } }
+                'PostgreSql' { $conn = "Host=$dbHost;Port=$dbPort;Database=$dbName;Username=$dbUser;Password=$dbPass;" }
+                default      { Fail "未知的資料庫類型：$dbProvider" }
+            }
+        }
+        foreach ($sec in 'Database', 'ConnectionStrings') { if (-not $cfg.PSObject.Properties[$sec]) { $cfg | Add-Member -NotePropertyName $sec -NotePropertyValue ([pscustomobject]@{}) } }
+        $cfg.Database | Add-Member -NotePropertyName Provider -NotePropertyValue $dbProvider -Force
+        $cfg.ConnectionStrings | Add-Member -NotePropertyName Default -NotePropertyValue $conn -Force
+        Write-Host "資料庫：$dbProvider"
     }
 
     Set-Default $cfg 'Database:Provider' 'Sqlite'

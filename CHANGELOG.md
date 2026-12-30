@@ -21,6 +21,11 @@
 
 ## 2026-12-30
 
+### 安裝程式加入資料庫選項
+- 新增「資料庫」頁：SQLite（預設）／MySQL／SQL Server／PostgreSQL；組連線字串、連接埠自動帶入預設值、按「下一步」測試資料庫伺服器連接埠。
+- 升級預設帶入上次選擇，密碼留空沿用；SQLite 升級保留自訂檔案位置。靜默安裝新增 `/DBPROVIDER /DBHOST /DBPORT /DBNAME /DBUSER /DBPASS`。
+- 驗證狀態：設定腳本的各資料庫分支已實測；精靈畫面與實際連線 MySQL／SQL Server／PostgreSQL 尚未驗證。
+
 ### 伺服器安裝程式（Inno Setup）
 - 新增 `installer/` 與 `scripts/build-installer.ps1`：一鍵「前端建置 → 後端自包含發行 → 打包」，輸出約 50 MB 的 `MarkKe-Setup-<版本>.exe`。
 - 安裝時可選 **獨立執行／Windows 服務／IIS**；HTTP 連接埠預設 80，HTTPS（需 `.pfx`）預設 443；檢查連接埠衝突並指出佔用的程式；可選開放防火牆。

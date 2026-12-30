@@ -48,6 +48,8 @@ Source: "scripts\Stop-MarkKe.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversio
 Source: "scripts\Remove-MarkKe.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "scripts\Test-Port.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "scripts\Test-Port.ps1"; DestDir: "{tmp}"; Flags: dontcopy
+Source: "scripts\Test-Tcp.ps1"; DestDir: "{tmp}"; Flags: dontcopy
+Source: "scripts\Test-Tcp.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "files\start-markke.cmd"; DestDir: "{app}"; Flags: ignoreversion; Check: IsStandalone
 
 [Dirs]
@@ -69,6 +71,11 @@ Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "Mod
 Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "Port"; ValueData: "{code:GetPortStr}"
 Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "HttpsPort"; ValueData: "{code:GetHttpsPortStr}"
 Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "CertPath"; ValueData: "{code:GetCertPath}"
+Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "DbProvider"; ValueData: "{code:GetDbProvider}"
+Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "DbHost"; ValueData: "{code:GetDbHost}"
+Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "DbPort"; ValueData: "{code:GetDbPort}"
+Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "DbName"; ValueData: "{code:GetDbName}"
+Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "DbUser"; ValueData: "{code:GetDbUser}"
 
 [UninstallDelete]
 Type: files; Name: "{app}\開啟 MarkKe 後台.url"
@@ -81,6 +88,12 @@ const
 var
   ModePage: TInputOptionWizardPage;
   PortPage: TInputQueryWizardPage;
+  DbPage: TWizardPage;
+  DbCombo: TNewComboBox;
+  DbLabels: array[0..4] of TNewStaticText;
+  DbEdits: array[0..4] of TNewEdit;      // 0 主機、1 連接埠、2 資料庫名稱、3 帳號、4 密碼
+  DbNote: TNewStaticText;
+  LastDbDefaultPort: String;
   ConfigFailed: Boolean;
 
 // ---------- 取值（命令列參數 > 上次安裝的設定 > 預設值）----------
@@ -155,6 +168,54 @@ begin
   end;
 end;
 
+// ---------- 資料庫 ----------
+function DbProviderName: String;
+begin
+  case DbCombo.ItemIndex of
+    1: Result := 'MySql';
+    2: Result := 'SqlServer';
+    3: Result := 'PostgreSql';
+  else
+    Result := 'Sqlite';
+  end;
+end;
+
+function DbDefaultPort(Provider: String): String;
+begin
+  if Provider = 'MySql' then Result := '3306'
+  else if Provider = 'SqlServer' then Result := '1433'
+  else if Provider = 'PostgreSql' then Result := '5432'
+  else Result := '';
+end;
+
+function GetDbProvider(Param: String): String; begin Result := DbProviderName; end;
+function GetDbHost(Param: String): String;     begin Result := Trim(DbEdits[0].Text); end;
+function GetDbPort(Param: String): String;     begin Result := Trim(DbEdits[1].Text); end;
+function GetDbName(Param: String): String;     begin Result := Trim(DbEdits[2].Text); end;
+function GetDbUser(Param: String): String;     begin Result := Trim(DbEdits[3].Text); end;
+
+procedure UpdateDbControls;
+var i: Integer; sqlite: Boolean; newDefault: String;
+begin
+  sqlite := DbProviderName = 'Sqlite';
+  for i := 0 to 4 do begin DbEdits[i].Enabled := not sqlite; DbLabels[i].Enabled := not sqlite; end;
+  // 換資料庫類型時，連接埠若還是上一種的預設值（或空白），就換成新的預設值
+  newDefault := DbDefaultPort(DbProviderName);
+  if (Trim(DbEdits[1].Text) = '') or (Trim(DbEdits[1].Text) = LastDbDefaultPort) then DbEdits[1].Text := newDefault;
+  LastDbDefaultPort := newDefault;
+  if sqlite then
+    DbNote.Caption := '單一檔案資料庫，不需要另外安裝或設定，適合單機與中小規模使用。資料存放在資料資料夾。'
+  else if DbProviderName = 'SqlServer' then
+    DbNote.Caption := '帳號留空表示使用 Windows 整合驗證（服務模式為 SYSTEM 帳號，通常沒有權限，建議用 SQL 帳號）。若是具名執行個體，主機請填「主機\執行個體」，連接埠不使用。'
+  else
+    DbNote.Caption := '資料庫伺服器需要已經在執行。資料庫（schema）若不存在，伺服器第一次啟動時會嘗試建立；帳號需要建立資料表的權限。第一次啟動會自動建表並匯入初始資料。';
+end;
+
+procedure DbComboChange(Sender: TObject);
+begin
+  UpdateDbControls;
+end;
+
 function DataDir: String;
 begin
   Result := ExpandConstant('{commonappdata}\MarkKe');
@@ -167,7 +228,7 @@ end;
 
 // ---------- 嚮導頁面 ----------
 procedure InitializeWizard;
-var m: String;
+var m: String; i: Integer;
 begin
   ModePage := CreateInputOptionPage(wpSelectDir, '部署方式', '請選擇伺服器的執行方式',
     '三種方式都已內含 .NET 執行環境（自包含），目標電腦不需要另外安裝 .NET。可以之後重新執行安裝程式切換。', True, False);
@@ -191,6 +252,47 @@ begin
   PortPage.Values[3] := ExpandConstant('{param:CERTPASS|}');
   if PortPage.Values[0] = '80' then PortPage.Values[0] := '';
   if PortPage.Values[1] = '0' then PortPage.Values[1] := '';
+
+  // ---- 資料庫頁 ----
+  DbPage := CreateCustomPage(PortPage.ID, '資料庫', '選擇資料存放的資料庫');
+  DbCombo := TNewComboBox.Create(DbPage);
+  DbCombo.Parent := DbPage.Surface;
+  DbCombo.Style := csDropDownList;
+  DbCombo.Left := 0; DbCombo.Top := 0; DbCombo.Width := DbPage.SurfaceWidth;
+  DbCombo.Items.Add('SQLite（內建，不需另外安裝）');
+  DbCombo.Items.Add('MySQL / MariaDB');
+  DbCombo.Items.Add('Microsoft SQL Server');
+  DbCombo.Items.Add('PostgreSQL');
+  DbCombo.OnChange := @DbComboChange;
+  DbNote := TNewStaticText.Create(DbPage);
+  DbNote.Parent := DbPage.Surface;
+  DbNote.Left := 0; DbNote.Top := ScaleY(28); DbNote.Width := DbPage.SurfaceWidth; DbNote.AutoSize := False; DbNote.WordWrap := True; DbNote.Height := ScaleY(48);
+  DbLabels[0] := nil;
+  for i := 0 to 4 do
+  begin
+    DbLabels[i] := TNewStaticText.Create(DbPage);
+    DbLabels[i].Parent := DbPage.Surface;
+    DbLabels[i].Left := 0; DbLabels[i].Top := ScaleY(84 + i * 28) + 3;
+    DbEdits[i] := TNewEdit.Create(DbPage);
+    DbEdits[i].Parent := DbPage.Surface;
+    DbEdits[i].Left := ScaleX(150); DbEdits[i].Top := ScaleY(84 + i * 28); DbEdits[i].Width := DbPage.SurfaceWidth - ScaleX(150);
+  end;
+  DbLabels[0].Caption := '伺服器位址：'; DbLabels[1].Caption := '連接埠：'; DbLabels[2].Caption := '資料庫名稱：';
+  DbLabels[3].Caption := '帳號：'; DbLabels[4].Caption := '密碼（升級時留空表示沿用）：';
+  DbEdits[4].PasswordChar := '*';
+
+  m := ParamOr('DBPROVIDER', 'DbProvider', 'Sqlite');
+  if SameText(m, 'MySql') then DbCombo.ItemIndex := 1
+  else if SameText(m, 'SqlServer') then DbCombo.ItemIndex := 2
+  else if SameText(m, 'PostgreSql') then DbCombo.ItemIndex := 3
+  else DbCombo.ItemIndex := 0;
+  DbEdits[0].Text := ParamOr('DBHOST', 'DbHost', 'localhost');
+  DbEdits[1].Text := ParamOr('DBPORT', 'DbPort', '');
+  DbEdits[2].Text := ParamOr('DBNAME', 'DbName', 'markke');
+  DbEdits[3].Text := ParamOr('DBUSER', 'DbUser', '');
+  DbEdits[4].Text := ExpandConstant('{param:DBPASS|}');
+  LastDbDefaultPort := '';
+  UpdateDbControls;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -219,7 +321,7 @@ begin
 end;
 
 function ValidateSettings(var Err: String): Boolean;
-var p, hp: Integer; who, cert: String;
+var p, hp, rc: Integer; who, cert: String; res: AnsiString;
 begin
   Result := False;
   if ModeIndex = 2 then
@@ -247,6 +349,29 @@ begin
     end;
   end;
 
+  if DbProviderName <> 'Sqlite' then
+  begin
+    if GetDbHost('') = '' then begin Err := '請填資料庫伺服器位址。'; Exit; end;
+    if GetDbName('') = '' then begin Err := '請填資料庫名稱。'; Exit; end;
+    if (Pos(';', GetDbHost('') + GetDbName('') + GetDbUser('') + DbEdits[4].Text) > 0) then
+    begin Err := '資料庫的位址、名稱、帳號與密碼不能包含分號（;）。請改用不含分號的密碼，或安裝後直接編輯 appsettings.Local.json。'; Exit; end;
+    if (Pos('\', GetDbHost('')) = 0) and ((StrToIntDef(GetDbPort(''), -1) < 1) or (StrToIntDef(GetDbPort(''), -1) > 65535)) then
+    begin Err := '資料庫連接埠必須是 1 到 65535 的數字。'; Exit; end;
+    if (DbProviderName <> 'SqlServer') and (GetDbUser('') = '') then begin Err := '請填資料庫帳號。'; Exit; end;
+    if Pos('\', GetDbHost('')) = 0 then
+    begin
+      ExtractTemporaryFile('Test-Tcp.ps1');
+      if Exec(Ps, '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\Test-Tcp.ps1') + '" -HostName "' + GetDbHost('') + '" -Port ' + GetDbPort('') +
+              ' -ResultFile "' + ExpandConstant('{tmp}\tcp-result.txt') + '"', '', SW_HIDE, ewWaitUntilTerminated, rc) and (rc = 1) then
+      begin
+        who := '';
+        if LoadStringFromFile(ExpandConstant('{tmp}\tcp-result.txt'), res) then who := Trim(String(res));
+        Err := '連不上資料庫伺服器 ' + GetDbHost('') + ':' + GetDbPort('') + '：' + who;
+        Exit;
+      end;
+    end;
+  end;
+
   if PortInUse(p, who) then
   begin
     Err := '連接埠 ' + IntToStr(p) + ' 已被其他程式使用：' + who + '。' + #13#10 + #13#10 + '請改用其他連接埠，或先停止該程式。';
@@ -264,7 +389,7 @@ function NextButtonClick(CurPageID: Integer): Boolean;
 var err: String;
 begin
   Result := True;
-  if CurPageID = PortPage.ID then
+  if CurPageID = DbPage.ID then
   begin
     if not ValidateSettings(err) then begin MsgBox(err, mbError, MB_OK); Result := False; end;
   end;
@@ -296,7 +421,7 @@ var lines: TArrayOfString; argsFile: String; rc: Integer; fw: String;
 begin
   argsFile := ExpandConstant('{tmp}\markke-setup.args');
   if WizardIsTaskSelected('firewall') and (ModeIndex <> 2) then fw := '1' else fw := '0';
-  SetArrayLength(lines, 9);
+  SetArrayLength(lines, 15);
   lines[0] := 'AppDir=' + ExpandConstant('{app}');
   lines[1] := 'DataDir=' + DataDir;
   lines[2] := 'Mode=' + GetModeName('');
@@ -306,6 +431,12 @@ begin
   lines[6] := 'CertPassword=' + PortPage.Values[3];
   lines[7] := 'Firewall=' + fw;
   lines[8] := 'Version={#AppVersion}';
+  lines[9] := 'DbProvider=' + DbProviderName;
+  lines[10] := 'DbHost=' + GetDbHost('');
+  lines[11] := 'DbPort=' + GetDbPort('');
+  lines[12] := 'DbName=' + GetDbName('');
+  lines[13] := 'DbUser=' + GetDbUser('');
+  lines[14] := 'DbPassword=' + DbEdits[4].Text;
   SaveStringsToUTF8File(argsFile, lines, False);
   WizardForm.StatusLabel.Caption := '正在設定伺服器（服務／網站／防火牆），並等待啟動...';
   WizardForm.Repaint;
@@ -346,6 +477,15 @@ begin
             '部署方式：' + NewLine + Space + s + NewLine + NewLine +
             '連接埠：' + NewLine + Space + 'HTTP ' + IntToStr(GetPort);
   if GetHttpsPort > 0 then Result := Result + '，HTTPS ' + IntToStr(GetHttpsPort) else if ModeIndex <> 2 then Result := Result + '（未提供憑證，不啟用 HTTPS）';
+  case DbCombo.ItemIndex of
+    1: s := 'MySQL / MariaDB';
+    2: s := 'Microsoft SQL Server';
+    3: s := 'PostgreSQL';
+  else
+    s := 'SQLite（內建）';
+  end;
+  if DbCombo.ItemIndex > 0 then s := s + '：' + GetDbHost('') + ':' + GetDbPort('') + ' / ' + GetDbName('');
+  Result := Result + NewLine + NewLine + '資料庫：' + NewLine + Space + s;
   Result := Result + NewLine + NewLine + '資料位置（升級與解除安裝時保留）：' + NewLine + Space + DataDir;
   if MemoTasksInfo <> '' then Result := Result + NewLine + NewLine + MemoTasksInfo;
 end;
