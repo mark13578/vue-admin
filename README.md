@@ -192,6 +192,8 @@ dotnet test MarkKe.slnx
 
 ## 版本控制
 
+各次變更與升級注意事項見 [CHANGELOG.md](CHANGELOG.md)。
+
 本專案使用 git，預設分支為 `main`，目前只在本機，未設定遠端。`.gitignore` 已排除不應提交的內容：
 
 - 建置輸出：`bin/`、`obj/`、`TestResults/`、`ui/node_modules/`、`ui/dist/`
