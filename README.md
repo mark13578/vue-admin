@@ -46,7 +46,7 @@ npm run dev
 - `ConnectionStrings:Default`：連線字串
 - `Database:AutoMigrate` / `Database:AutoSeed`：啟動時自動建表／塞入預設資料（預設皆為 `true`）
 - `Cache:Provider`：`Memory`（預設）或 `Redis`（連線字串在 `Cache:RedisConnection`；Production 設定檔預設用 Redis）
-- `Tenant:Enabled`：是否啟用多租戶（預設 `false`，見下方「多租戶」）
+- `Tenant:Enabled`：是否啟用多租戶（預設 `true`，見下方「多租戶」）
 
 首次啟動會自動建立資料表並塞入預設資料。想重置開發資料庫：停掉後端，刪除 `src/MarkKe.Admin/markke.db*`。
 
@@ -78,9 +78,9 @@ $env:Cache__RedisConnection="localhost:6379"
 
 ## 多租戶
 
-採「共用資料庫、資料表加 `tenant_id`」。預設關閉（`Tenant:Enabled=false`）：所有資料屬於預設租戶（編號 1、代碼 `default`），行為與單租戶完全相同，登入頁也不會出現租戶欄位。
+採「共用資料庫、資料表加 `tenant_id`」。預設啟用（`Tenant:Enabled=true`）。所有資料屬於預設租戶（編號 1、代碼 `default`），不新增租戶就與單租戶沒有差別。不需要多租戶時，把 `Tenant:Enabled` 設為 `false`（或環境變數 `Tenant__Enabled=false`）：所有資料都使用預設租戶，登入頁也不會出現租戶欄位，租戶管理頁會提示「目前未啟用多租戶」。
 
-**啟用後**（`Tenant:Enabled=true`）：
+**啟用時**：
 
 - 登入、註冊頁多一個「租戶代碼」欄位，不分大小寫；留空代表預設租戶。
 - 租戶不存在、已停用、已到期，登入都回同一句訊息（避免被用來探測有哪些租戶）。
