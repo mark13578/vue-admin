@@ -20,6 +20,7 @@
     <ProjectReference Include="..\MarkKe.Framework\MarkKe.Framework.csproj" />
     <ProjectReference Include="..\MarkKe.Notify\MarkKe.Notify.csproj" />
     <ProjectReference Include="..\MarkKe.Workflow\MarkKe.Workflow.csproj" />
+    <ProjectReference Include="..\MarkKe.Storage\MarkKe.Storage.csproj" />
   </ItemGroup>
 
 </Project>

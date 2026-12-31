@@ -33,7 +33,8 @@ var extensions = ExtensionLoader.Load(builder.Configuration, Console.WriteLine);
 // 內建模組（與擴充模組走同一套機制，不需要放 .dll）
 extensions.Insert(0, ExtensionLoader.BuiltIn(new MarkKe.Notify.NotifyModule()));
 extensions.Insert(1, ExtensionLoader.BuiltIn(new MarkKe.Workflow.WorkflowModule()));
-extensions.Insert(2, ExtensionLoader.BuiltIn(new MarkKe.Dynamic.DynamicModule()));
+extensions.Insert(2, ExtensionLoader.BuiltIn(new MarkKe.Storage.StorageModule()));
+extensions.Insert(3, ExtensionLoader.BuiltIn(new MarkKe.Dynamic.DynamicModule()));
 builder.Services.AddSingleton<IReadOnlyList<ExtensionInfo>>(extensions);
 
 // 反向代理（Nginx、負載平衡器）後面時，用轉送標頭還原使用者的真實 IP 與 https；

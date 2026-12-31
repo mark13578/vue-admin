@@ -663,4 +663,89 @@ public class DynamicTests : IClassFixture<ApiFactory>, IDisposable
         Assert.Contains(no, d.GetProperty("title").GetString());
         Assert.Contains(no, (await J(await admin.GetAsync("/wf/todo"))).GetProperty("rows").EnumerateArray().First(r => r.GetProperty("instanceId").GetInt64() == inst).GetProperty("docNo").GetString());
     }
+
+    // ================================================================ 共用檔案儲存與附件欄位
+    [Fact]
+    public async Task Attachments_are_stored_checked_bound_and_removed_with_the_data()
+    {
+        var (app, admin) = await Start();
+        var root = Path.Combine(Path.GetTempPath(), "markke-att-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // 設定：驗證、遮蔽、儲存到自訂資料夾（網路路徑同樣用這個欄位）、實測
+            Assert.Contains("FTP 主機", await Err(await admin.PutAsJsonAsync("/storage/config", new { provider = "ftp" })));
+            Assert.Contains("R2", await Err(await admin.PutAsJsonAsync("/storage/config", new { provider = "r2" })));
+            Assert.Equal(200, (await J(await admin.PutAsJsonAsync("/storage/config", new { provider = "local", localDir = root, maxSizeMb = 1 }))).GetProperty("code").GetInt32());
+            Assert.Equal(root, (await J(await admin.GetAsync("/storage/config"))).GetProperty("data").GetProperty("localDir").GetString());
+            Assert.Equal(200, (await J(await admin.PostAsJsonAsync("/storage/test", new { provider = "local", localDir = root }))).GetProperty("code").GetInt32());
+
+            var code = Code("att");
+            await Design(admin, new { code, name = "附件單", kind = "single", fields = new object[] { F("title", "標題"), F("doc", "文件", "file", new { accept = ".pdf,.txt", maxFiles = 2 }) } });
+            async Task<(long Id, string Name)> Up(string name, byte[] data, string scope = null!)
+            {
+                var form = new MultipartFormDataContent { { new ByteArrayContent(data), "file", name } };
+                var r = await J(await admin.PostAsync($"/storage/upload?scope={Uri.EscapeDataString(scope ?? "dyn:" + code)}", form));
+                Assert.True(r.GetProperty("code").GetInt32() == 200, r.ToString());
+                return (r.GetProperty("data").GetProperty("fileId").GetInt64(), name);
+            }
+
+            // 上傳檢查
+            Assert.Contains("不允許", await Err(await admin.PostAsync($"/storage/upload?scope=dyn:{code}", new MultipartFormDataContent { { new ByteArrayContent([1, 2, 3]), "file", "run.exe" } })));
+            Assert.Contains("上限", await Err(await admin.PostAsync($"/storage/upload?scope=dyn:{code}", new MultipartFormDataContent { { new ByteArrayContent(new byte[2 * 1024 * 1024]), "file", "big.pdf" } })));
+            Assert.Contains("不支援", await Err(await admin.PostAsync("/storage/upload?scope=xxx:1", new MultipartFormDataContent { { new ByteArrayContent([1]), "file", "a.pdf" } })));
+
+            var f1 = await Up("合約.pdf", "pdf-content"u8.ToArray());
+            var f2 = await Up("備註.txt", "note"u8.ToArray());
+            var f3 = await Up("三.txt", "three"u8.ToArray());
+            var png = await Up("圖.png", [1, 2, 3]);
+
+            // 下載（暫存檔：上傳者本人）
+            var dl = await admin.GetAsync($"/storage/file/{f1.Id}");
+            Assert.Equal("pdf-content", await dl.Content.ReadAsStringAsync());
+            Assert.Contains("filename", dl.Content.Headers.ContentDisposition!.ToString());
+            Assert.True(Directory.GetFiles(root, "*", SearchOption.AllDirectories).Length >= 4);          // 真的寫進自訂資料夾
+
+            // 綁定時的檢查
+            Assert.Contains("最多 2", await Err(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { title = "x", doc = $"{f1.Id},{f2.Id},{f3.Id}" })));
+            Assert.Contains("只接受", await Err(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { title = "x", doc = png.Id.ToString() })));
+            Assert.Contains("不存在", await Err(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { title = "x", doc = "999999" })));
+            Assert.Contains("不正確", await Err(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { title = "x", doc = "abc" })));
+
+            var id = (await J(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { title = "A", doc = $"{f1.Id},{f2.Id}" }))).GetProperty("data").GetProperty("id").GetInt64();
+            var row = (await J(await admin.GetAsync($"/dyn/data/{code}/{id}"))).GetProperty("data");
+            Assert.Equal(["合約.pdf", "備註.txt"], row.GetProperty("doc__files").EnumerateArray().Select(x => x.GetProperty("name").GetString()!).ToArray());
+            Assert.Equal(200, (await admin.GetAsync($"/storage/file/{f1.Id}")).Content.Headers.ContentLength > 0 ? 200 : 0);
+
+            // 已被這筆資料使用的檔案，另一筆不能用
+            Assert.Contains("已被其他資料使用", await Err(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { title = "B", doc = f1.Id.ToString() })));
+
+            // 換檔：舊檔被刪除、新檔綁定
+            var f4 = await Up("新.txt", "new"u8.ToArray());
+            Assert.Equal(200, (await J(await admin.PutAsJsonAsync($"/dyn/data/{code}/{id}", new { title = "A", doc = $"{f1.Id},{f4.Id}" }))).GetProperty("code").GetInt32());
+            Assert.Contains("不存在", await Err(await admin.GetAsync($"/storage/file/{f2.Id}")));
+            Assert.Equal("new", await (await admin.GetAsync($"/storage/file/{f4.Id}")).Content.ReadAsStringAsync());
+
+            // 沒有權限的人：看不到這張單的檔案、也不能上傳
+            using (var scope = app.Services.CreateScope())
+            {
+                var policy = scope.ServiceProvider.GetServices<MarkKe.Storage.IFileAccessPolicy>().Single(x => x.ScopePrefix == "dyn:");
+                var nobody = new MarkKe.Framework.Security.LoginUser { UserId = 424242 };
+                var obj = await scope.ServiceProvider.GetRequiredService<MarkKe.Storage.StorageService>().FindAsync(f1.Id);
+                Assert.False(await policy.CanReadAsync(obj!, nobody, default));
+                Assert.False(await policy.CanUploadAsync("dyn:" + code, nobody, default));
+                nobody.Permissions.Add($"dyn:{code}:list"); nobody.Permissions.Add($"dyn:{code}:add");
+                Assert.True(await policy.CanReadAsync(obj!, nobody, default)); Assert.True(await policy.CanUploadAsync("dyn:" + code, nobody, default));
+            }
+
+            // 刪除資料：檔案一併刪除
+            await admin.DeleteAsync($"/dyn/data/{code}/{id}");
+            Assert.Contains("不存在", await Err(await admin.GetAsync($"/storage/file/{f1.Id}")));
+            Assert.Contains("不存在", await Err(await admin.GetAsync($"/storage/file/{f4.Id}")));
+        }
+        finally
+        {
+            await admin.PutAsJsonAsync("/storage/config", new { provider = "local", maxSizeMb = 50 });
+            try { Directory.Delete(root, true); } catch (IOException) { }
+        }
+    }
 }

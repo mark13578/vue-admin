@@ -46,6 +46,14 @@ public static class Values
                 if (!f.Options.Any(o => o.Value == s)) throw new ServiceException($"「{f.Label}」不是有效的選項");
                 return s;
             }
+            case FieldTypes.File:
+            {
+                var rawIds = Convert.ToString(v, CultureInfo.InvariantCulture)!.Trim().Trim((char)91, (char)93);
+                var ids = rawIds.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(x => long.TryParse(x.Trim('"'), out var n) ? n : throw new ServiceException($"「{f.Label}」附件資料不正確")).Distinct().ToList();
+                if (ids.Count == 0) { if (f.Required) throw new ServiceException($"「{f.Label}」必填"); return null; }
+                if (ids.Count > Math.Max(f.MaxFiles, 1)) throw new ServiceException($"「{f.Label}」最多 {Math.Max(f.MaxFiles, 1)} 個檔案");
+                return string.Join(',', ids);
+            }
             case FieldTypes.Dict:
             {
                 var s = Convert.ToString(v, CultureInfo.InvariantCulture)!;

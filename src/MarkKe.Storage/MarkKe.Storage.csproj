@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 共用檔案儲存：本機／網路路徑（UNC）、FTP、Cloudflare R2；業務附件（私有，需登入且依權限下載）。說明見 docs/storage.md -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="FluentFTP" Version="55.1.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MarkKe.Common\MarkKe.Common.csproj" />
+    <ProjectReference Include="..\MarkKe.Data\MarkKe.Data.csproj" />
+    <ProjectReference Include="..\MarkKe.Framework\MarkKe.Framework.csproj" />
+  </ItemGroup>
+
+</Project>

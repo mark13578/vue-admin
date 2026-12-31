@@ -12,8 +12,10 @@
           <el-date-picker v-else-if="f.type === 'datetime'" v-model="model[f.name]" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" />
           <el-switch v-else-if="f.type === 'bool'" v-model="model[f.name]" />
           <ref-input v-else-if="['dict', 'user', 'dept'].includes(f.type)" v-model="model[f.name]" :field="f" :label="v.row[f.name + '__label']" />
+          <file-input v-else-if="f.type === 'file'" v-model="model[f.name]" :field="f" :scope="'dyn:' + v.code" :initial="v.row[f.name + '__files']" editable />
           <el-select v-else-if="f.type === 'select'" v-model="model[f.name]" clearable style="width: 240px"><el-option v-for="o in f.options" :key="o.value" :label="o.label" :value="o.value" /></el-select>
         </template>
+        <file-input v-else-if="f.type === 'file'" :model-value="v.row[f.name]" :field="f" :scope="'dyn:' + v.code" :initial="v.row[f.name + '__files']" />
         <span v-else class="ro">{{ show(f, v.row) }}</span>
       </el-form-item>
 
@@ -46,6 +48,7 @@
 <script setup>
 import { ref, reactive, computed, watch, getCurrentInstance } from 'vue'
 import RefInput from './RefInput.vue'
+import FileInput from './FileInput.vue'
 import { instanceForm, saveTaskForm } from '@/api/dynamic'
 
 const props = defineProps({ instanceId: { type: Number, required: true } })

@@ -6,8 +6,8 @@ namespace MarkKe.Dynamic;
 
 public static class FieldTypes
 {
-    public const string String = "string", Text = "text", Int = "int", Decimal = "decimal", Date = "date", DateTime = "datetime", Bool = "bool", Select = "select", Dict = "dict", User = "user", Dept = "dept", Serial = "serial";
-    public static readonly string[] All = [String, Text, Int, Decimal, Date, DateTime, Bool, Select, Dict, User, Dept, Serial];
+    public const string String = "string", Text = "text", Int = "int", Decimal = "decimal", Date = "date", DateTime = "datetime", Bool = "bool", Select = "select", Dict = "dict", User = "user", Dept = "dept", Serial = "serial", File = "file";
+    public static readonly string[] All = [String, Text, Int, Decimal, Date, DateTime, Bool, Select, Dict, User, Dept, Serial, File];
 }
 
 public static class FormKinds
@@ -39,6 +39,12 @@ public class FieldDef
     public string? DictType { get; set; }
     /// <summary>單號規則（<c>serial</c> 欄位用）。新增資料時由系統依規則產生，不能手動填、不能修改，一定唯一。</summary>
     public SerialRule? Serial { get; set; }
+    /// <summary>附件欄位：允許的副檔名（逗號分隔，例如 <c>.pdf,.docx</c>；空白 = 不限，危險類型一律禁止）。</summary>
+    public string? Accept { get; set; }
+    /// <summary>附件欄位：最多幾個檔案。</summary>
+    public int MaxFiles { get; set; } = 5;
+    /// <summary>附件欄位：單檔大小上限（MB），0 = 用全站儲存設定的上限。</summary>
+    public int MaxFileMb { get; set; }
     public bool Required { get; set; }
     public bool Unique { get; set; }
     public string? Default { get; set; }
@@ -123,10 +129,17 @@ public class FormDef
                 else foreach (var e in f.Serial.Validate(n => Fields.Any(x => x.Name == n && x.Type != FieldTypes.Serial))) errs.Add($"單號欄位「{who}」：{e}");
                 if (f.Required) errs.Add($"單號欄位「{who}」由系統產生，不用設必填");
             }
+            if (f.Type == FieldTypes.File)
+            {
+                if (Kind == FormKinds.Detail) errs.Add($"明細表不支援附件欄位「{who}」");
+                if (f.MaxFiles is < 1 or > 50) errs.Add($"附件欄位「{who}」的檔案數上限要在 1 到 50 之間");
+                if (f.Unique) errs.Add($"附件欄位「{who}」不能設為唯一");
+                if (!string.IsNullOrWhiteSpace(f.Accept) && f.Accept.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Any(x => !x.StartsWith('.') || x.Length < 2)) errs.Add($"附件欄位「{who}」的允許副檔名要像 .pdf,.docx");
+            }
             if (f.Type == FieldTypes.Dict && string.IsNullOrWhiteSpace(f.DictType)) errs.Add($"欄位「{who}」要指定字典類型");
             if (f.Type == FieldTypes.Select && (f.Options.Count == 0 || f.Options.Any(o => string.IsNullOrWhiteSpace(o.Value) || string.IsNullOrWhiteSpace(o.Label)) || f.Options.Select(o => o.Value).Distinct().Count() != f.Options.Count))
                 errs.Add($"下拉欄位「{who}」需要至少一個選項，且選項的值不能空白或重複");
-            if (f.Unique && f.Type is FieldTypes.Text) errs.Add($"長文字欄位「{who}」不能設為唯一");
+            if (f.Unique && f.Type is FieldTypes.Text or FieldTypes.File) errs.Add($"長文字欄位「{who}」不能設為唯一");
         }
         if (Kind == FormKinds.Tree && Fields.All(f => f.Name != TitleField)) errs.Add("樹表需要指定標題欄位（節點名稱）");
         if (!string.IsNullOrEmpty(TitleField) && Field(TitleField!) is null) errs.Add("標題欄位不在欄位清單裡");

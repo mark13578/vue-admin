@@ -28,7 +28,7 @@
       <el-table v-loading="loading" :data="tableData" row-key="id" :tree-props="{ children: 'children' }" default-expand-all @selection-change="s => selected = s.map(r => r.id)" @sort-change="onSort">
         <el-table-column v-if="!isTree" type="selection" width="50" />
         <el-table-column v-for="f in listFields" :key="f.name" :label="f.label" :prop="f.name" :min-width="f.width || 120" :sortable="f.sortable ? 'custom' : false" show-overflow-tooltip>
-          <template #default="{ row }">{{ show(f, row[f.name], row) }}</template>
+          <template #default="{ row }"><file-input v-if="f.type === 'file'" :model-value="row[f.name]" :field="f" :scope="'dyn:' + code" :initial="row[f.name + '__files']" /><template v-else>{{ show(f, row[f.name], row) }}</template></template>
         </el-table-column>
         <el-table-column v-if="def.workflowCode" label="簽核狀態" width="110"><template #default="{ row }"><el-tag v-if="row.wf_status" :type="wfTag(row.wf_status)">{{ WF[row.wf_status] || row.wf_status }}</el-tag><span v-else style="color: #c0c4cc">未送簽</span></template></el-table-column>
         <el-table-column label="建立時間" width="150"><template #default="{ row }">{{ fmt(row.create_time) }}</template></el-table-column>
@@ -68,6 +68,7 @@
             <el-date-picker v-else-if="f.type === 'datetime'" v-model="form[f.name]" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" :disabled="f.readOnly" />
             <el-switch v-else-if="f.type === 'bool'" v-model="form[f.name]" :disabled="f.readOnly" />
             <ref-input v-else-if="['dict', 'user', 'dept'].includes(f.type)" v-model="form[f.name]" :field="f" :label="form[f.name + '__label']" />
+            <file-input v-else-if="f.type === 'file'" v-model="form[f.name]" :field="f" :scope="'dyn:' + code" :initial="form[f.name + '__files']" editable />
             <span v-else-if="f.type === 'serial'" style="color: #909399">{{ form[f.name] || '儲存後自動產生' }}</span>
             <el-select v-else-if="f.type === 'select'" v-model="form[f.name]" clearable :disabled="f.readOnly" style="width: 240px"><el-option v-for="o in f.options" :key="o.value" :label="o.label" :value="o.value" /></el-select>
           </el-form-item>
@@ -102,6 +103,7 @@ import { ref, reactive, computed, watch, getCurrentInstance } from 'vue'
 import { useRoute } from 'vue-router'
 import { dyn, formChanges } from '@/api/dynamic'
 import RefInput from './RefInput.vue'
+import FileInput from './FileInput.vue'
 
 const { proxy } = getCurrentInstance()
 const route = useRoute()
@@ -182,7 +184,7 @@ function openAdd(parentId) {
 async function openEdit(row) {
   const r = (await api.value.get(row.id)).data
   const f = { id: r.id, details: {} }
-  for (const x of formFields.value) { f[x.name] = r[x.name] ?? undefined; if (r[x.name + '__label']) f[x.name + '__label'] = r[x.name + '__label'] }
+  for (const x of formFields.value) { f[x.name] = r[x.name] ?? undefined; if (r[x.name + '__label']) f[x.name + '__label'] = r[x.name + '__label']; if (r[x.name + '__files']) f[x.name + '__files'] = r[x.name + '__files'] }
   if (isTree.value) f.parentId = r.parent_id || 0
   for (const d of meta.value.details) f.details[d.code] = (r.details?.[d.code] || []).map(line => Object.fromEntries(d.fields.filter(x => x.inForm && !x.readOnly).flatMap(x => [[x.name, line[x.name] ?? undefined], [x.name + '__label', line[x.name + '__label']]])))
   form.value = f; open.value = true

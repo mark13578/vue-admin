@@ -24,6 +24,7 @@
     <ProjectReference Include="..\MarkKe.Notify\MarkKe.Notify.csproj" />
     <ProjectReference Include="..\MarkKe.Workflow\MarkKe.Workflow.csproj" />
     <ProjectReference Include="..\MarkKe.Dynamic\MarkKe.Dynamic.csproj" />
+    <ProjectReference Include="..\MarkKe.Storage\MarkKe.Storage.csproj" />
     <ProjectReference Include="..\MarkKe.Generator\MarkKe.Generator.csproj" />
   </ItemGroup>
 

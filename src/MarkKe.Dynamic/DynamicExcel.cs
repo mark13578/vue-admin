@@ -28,11 +28,12 @@ public partial class DynamicService
         q.All = false; q.PageNum = 1; q.PageSize = MaxExportRows;
         var (rows, _) = await _store.ListAsync(p.Def, p.Table, q, ct);
         await LabelAsync(p.Def, rows, ct);
+        await AttachFilesAsync(p.Def, rows, ct);
         var fields = ExcelFields(p.Def);
         var data = rows.Select(r =>
         {
             var d = new Dictionary<string, object?>();
-            foreach (var f in fields) d[f.Label] = IsRef(f) ? r.GetValueOrDefault(f.Name + LabelSuffix) : ToCell(f, r.GetValueOrDefault(f.Name));
+            foreach (var f in fields) d[f.Label] = IsRef(f) ? r.GetValueOrDefault(f.Name + LabelSuffix) : f.Type == FieldTypes.File ? (r.GetValueOrDefault(f.Name + FilesSuffix) is System.Collections.IEnumerable fl ? string.Join("、", fl.Cast<object>().Select(o => o.GetType().GetProperty("name")!.GetValue(o))) : null) : ToCell(f, r.GetValueOrDefault(f.Name));
             if (!string.IsNullOrWhiteSpace(p.Def.WorkflowCode)) d["簽核狀態"] = r.GetValueOrDefault(SystemColumns.WfStatus);
             return d;
         }).ToList();
@@ -43,7 +44,7 @@ public partial class DynamicService
     public async Task<MemoryStream> TemplateAsync(string code, CancellationToken ct = default)
     {
         var p = await GetAsync(code, ct); CheckExcel(p.Def);
-        var fields = ExcelFields(p.Def).Where(f => f.InForm && !f.ReadOnly && f.Type != FieldTypes.Serial).ToList();
+        var fields = ExcelFields(p.Def).Where(f => f.InForm && !f.ReadOnly && f.Type is not (FieldTypes.Serial or FieldTypes.File)).ToList();
         var row = fields.ToDictionary(f => f.Label, _ => (object?)null);
         return await Write([row], fields, false);
     }
@@ -82,7 +83,7 @@ public partial class DynamicService
     public async Task<ImportResult> ImportAsync(string code, Stream file, bool updateSupport, LoginUser? user, CancellationToken ct = default)
     {
         var p = await GetAsync(code, ct); CheckExcel(p.Def);
-        var fields = ExcelFields(p.Def).Where(f => f.InForm && !f.ReadOnly && f.Type != FieldTypes.Serial).ToList();
+        var fields = ExcelFields(p.Def).Where(f => f.InForm && !f.ReadOnly && f.Type is not (FieldTypes.Serial or FieldTypes.File)).ToList();
         var uniq = updateSupport ? fields.FirstOrDefault(f => f.Unique) : null;
         if (updateSupport && uniq is null) throw new ServiceException("這張表單沒有「唯一」欄位，無法依既有資料更新");
 

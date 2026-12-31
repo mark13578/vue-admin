@@ -37,6 +37,7 @@ public partial class DynamicService
         if (p.Def.Kind == FormKinds.Tree) q.All = true;
         var res = await _store.ListAsync(p.Def, p.Table, q, ct);
         await LabelAsync(p.Def, res.Rows, ct);
+        await AttachFilesAsync(p.Def, res.Rows, ct);
         return res;
     }
 
@@ -46,6 +47,7 @@ public partial class DynamicService
         var p = await GetAsync(code, ct);
         var row = await _store.GetAsync(p.Def, p.Table, id, ct) ?? throw new ServiceException("資料不存在");
         await LabelAsync(p.Def, [row], ct);
+        await AttachFilesAsync(p.Def, [row], ct);
         if (p.Def.Kind == FormKinds.Master)
         {
             var details = new Dictionary<string, object?>();
@@ -117,6 +119,7 @@ public partial class DynamicService
             if (values.TryGetValue(f.Name, out var uv) && uv is not null && await _store.ExistsAsync(p.Table, f.Name, uv, id, ct)) throw new ServiceException($"「{f.Label}」已經有相同的資料");
 
         await CheckRefsAsync(p.Def, values, ct);
+        var fileOps = await PrepareFilesAsync(p.Def, values, old, id, ct);
         foreach (var d in detailForms) if (details.TryGetValue(d.Def.Code, out var lines)) foreach (var dr in lines) await CheckRefsAsync(d.Def, dr, ct);
         var now = DateTime.UtcNow; var by = user?.User.UserName;
         if (p.Def.Kind == FormKinds.Tree) values[SystemColumns.ParentId] = parentId;
@@ -149,6 +152,8 @@ public partial class DynamicService
         }
         await _db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+
+        await ApplyFilesAsync(p.Def, fileOps, rid, ct);
 
         // 5) 儲存後
         ctx.Id = rid;
@@ -233,6 +238,7 @@ public partial class DynamicService
         foreach (var row in rows) Log(code, Convert.ToInt64(row[SystemColumns.Id]), "delete", user, null, null, "", "刪除", "一筆", null);
         await _db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+        await DeleteRowFilesAsync(p.Def, rows, ct);
         foreach (var row in rows)
         {
             var ctx = new DynamicContext { Form = p.Def, Table = p.Table, Row = row, Old = row, Id = Convert.ToInt64(row[SystemColumns.Id]), User = user, Services = _sp };

@@ -75,6 +75,7 @@
                 <el-input-number v-if="row.type === 'string'" v-model="row.length" :min="1" :max="2000" controls-position="right" size="small" style="width: 110px" />
                 <el-input-number v-else-if="row.type === 'decimal'" v-model="row.scale" :min="0" :max="8" controls-position="right" size="small" style="width: 110px" />
                 <el-button v-else-if="row.type === 'select'" size="small" @click="editOptions(row)">選項（{{ row.options?.length || 0 }}）</el-button>
+                <el-button v-else-if="row.type === 'file'" size="small" @click="editFile(row)">附件設定</el-button>
                 <el-button v-else-if="row.type === 'serial'" size="small" @click="editSerial(row)">{{ row.serial?.pattern || '設定規則' }}</el-button>
                 <el-select v-else-if="row.type === 'dict'" v-model="row.dictType" filterable placeholder="字典類型" size="small" style="width: 130px"><el-option v-for="t in dictTypes" :key="t.dictType" :label="`${t.dictName}（${t.dictType}）`" :value="t.dictType" /></el-select>
               </template>
@@ -132,6 +133,16 @@
       </el-tabs>
     </el-dialog>
 
+    <el-dialog v-model="fileOpen" title="附件設定" width="480px" append-to-body>
+      <el-form label-width="110px">
+        <el-form-item label="允許的副檔名"><el-input v-model="fileRow.accept" placeholder="例如 .pdf,.docx,.xlsx（留空 = 不限）" /></el-form-item>
+        <el-form-item label="最多檔案數"><el-input-number v-model="fileRow.maxFiles" :min="1" :max="50" controls-position="right" /></el-form-item>
+        <el-form-item label="單檔上限 (MB)"><el-input-number v-model="fileRow.maxFileMb" :min="0" :max="500" controls-position="right" /><span class="hint" style="margin-left: 8px">0 = 用「檔案儲存」設定的上限</span></el-form-item>
+        <div class="hint">檔案存放位置（本機、網路路徑、FTP、R2）在「檔案儲存 → 儲存設定」。執行檔與腳本類型一律不允許上傳。</div>
+      </el-form>
+      <template #footer><el-button type="primary" @click="fileOpen = false">確定</el-button></template>
+    </el-dialog>
+
     <el-dialog v-model="serialOpen" title="單號規則" width="560px" append-to-body>
       <el-form label-width="90px">
         <el-form-item label="規則"><el-input v-model="serialRow.serial.pattern" maxlength="80" placeholder="PO-{yyyyMM}-{0000}" /></el-form-item>
@@ -162,7 +173,7 @@ import { optionselect as dictTypeOptions } from '@/api/system/dict/type'
 
 const { proxy } = getCurrentInstance()
 const KINDS = { single: '單表', master: '主表', detail: '明細表', tree: '樹表' }
-const TYPES = { string: '文字', text: '長文字', int: '整數', decimal: '小數', date: '日期', datetime: '日期時間', bool: '是／否', select: '下拉', dict: '字典', user: '使用者', dept: '部門', serial: '單號' }
+const TYPES = { string: '文字', text: '長文字', int: '整數', decimal: '小數', date: '日期', datetime: '日期時間', bool: '是／否', select: '下拉', dict: '字典', user: '使用者', dept: '部門', serial: '單號', file: '附件' }
 const ON = { beforeSave: '儲存前', afterSave: '儲存後', afterApproved: '簽核核准後', afterRejected: '簽核否決後' }
 const OPS = [{ value: 'eq', label: '等於' }, { value: 'ne', label: '不等於' }, { value: 'gt', label: '大於' }, { value: 'ge', label: '大於等於' }, { value: 'lt', label: '小於' }, { value: 'le', label: '小於等於' }, { value: 'in', label: '屬於（逗號分隔）' }, { value: 'contains', label: '包含' }, { value: 'empty', label: '是空的' }, { value: 'notEmpty', label: '不是空的' }]
 
@@ -175,6 +186,7 @@ const publishedNames = ref(new Set())
 const def = ref(blankDef())
 const masters = ref([]); const flows = ref([]); const dictTypes = ref([])
 const fileRef = ref(null)
+const fileOpen = ref(false); const fileRow = ref({})
 const serialOpen = ref(false); const serialRow = ref({ serial: {} })
 const optOpen = ref(false); const optText = ref(''); let optRow = null
 
@@ -202,6 +214,7 @@ const isPublishedField = row => published.value && publishedNames.value.has(row.
 function addField() { def.value.fields.push({ name: '', label: '', type: 'string', length: 100, scale: 2, required: false, unique: false, inList: true, inSearch: false, searchMode: '', inForm: true, readOnly: false, sortable: false, options: [] }) }
 function move(i, d) { const a = def.value.fields; [a[i], a[i + d]] = [a[i + d], a[i]] }
 
+function editFile(row) { row.maxFiles ||= 5; row.unique = false; fileRow.value = row; fileOpen.value = true }
 function editSerial(row) { row.serial ||= { pattern: '{yyyyMM}-{0000}', reset: 'month' }; row.required = false; row.unique = false; serialRow.value = row; serialOpen.value = true }
 const serialPreview = computed(() => {
   const s = serialRow.value.serial || {}; const n = new Date(); const z = (v, l = 2) => String(v).padStart(l, '0')

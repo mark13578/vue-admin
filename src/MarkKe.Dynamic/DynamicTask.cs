@@ -75,12 +75,13 @@ public partial class DynamicService
     {
         var row = await _store.GetAsync(p.Def, p.Table, rowId, ct) ?? throw new ServiceException("資料不存在");
         await LabelAsync(p.Def, [row], ct);
+        await AttachFilesAsync(p.Def, [row], ct);
         var details = await DetailDefsAsync(p.Def.Code, ct);
         var detailRows = new Dictionary<string, object?>();
         foreach (var d in await DetailFormsAsync(p.Def.Code, ct)) { var lines = await _store.ByMasterAsync(d.Def, d.Table, rowId, ct); await LabelAsync(d.Def, lines, ct); detailRows[d.Def.Code] = lines; }
         var perms = PermMap(p, details, node, allReadOnly);
         if (extraHidden is not null) foreach (var h in extraHidden) if (perms.ContainsKey(h)) perms[h] = WfFieldModes.Hidden;
-        foreach (var f in p.Def.Fields.Where(f => perms[f.Name] == WfFieldModes.Hidden)) { row.Remove(f.Name); row.Remove(f.Name + LabelSuffix); }
+        foreach (var f in p.Def.Fields.Where(f => perms[f.Name] == WfFieldModes.Hidden)) { row.Remove(f.Name); row.Remove(f.Name + LabelSuffix); row.Remove(f.Name + FilesSuffix); }
         foreach (var d in details)
             if (detailRows.TryGetValue(d.Code, out var o) && o is List<Dictionary<string, object?>> lines)
                 foreach (var f in d.Fields.Where(f => perms[d.Code + "." + f.Name] == WfFieldModes.Hidden)) foreach (var l in lines) { l.Remove(f.Name); l.Remove(f.Name + LabelSuffix); }
@@ -164,6 +165,7 @@ public partial class DynamicService
         foreach (var f in p.Def.Fields.Where(f => f.Unique))
             if (values.TryGetValue(f.Name, out var uv) && uv is not null && await _store.ExistsAsync(p.Table, f.Name, uv, c.RowId, ct)) throw new ServiceException($"「{f.Label}」已經有相同的資料");
         await CheckRefsAsync(p.Def, values, ct);
+        var fileOps = await PrepareFilesAsync(p.Def, values, old, c.RowId, ct);
 
         var now = DateTime.UtcNow;
         values[SystemColumns.UpdateBy] = user.User.UserName; values[SystemColumns.UpdateTime] = now;
@@ -226,6 +228,7 @@ public partial class DynamicService
         track.DataJson = JsonSerializer.Serialize(data, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         await Wf.SaveChangesAsync(ct);
 
+        await ApplyFilesAsync(p.Def, fileOps, c.RowId, ct);
         var saved = await _store.GetAsync(p.Def, p.Table, c.RowId, ct) ?? new();
         var after = new DynamicContext { Form = p.Def, Table = p.Table, Row = saved, Old = old, Id = c.RowId, User = user, Services = _sp };
         foreach (var h in HooksOf(p.Def.Code)) await h.AfterSaveAsync(after, ct);

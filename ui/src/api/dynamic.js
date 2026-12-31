@@ -32,3 +32,13 @@ export const taskForms = workflowCode => request({ url: `/dyn/task/forms/${encod
 export const instanceForm = instanceId => request({ url: `/dyn/task/instance/${instanceId}`, method: 'get' })
 export const saveTaskForm = (taskId, data) => request({ url: `/dyn/task/${taskId}`, method: 'put', data })
 export const formChanges = (code, id) => request({ url: `/dyn/data/${code}/${id}/changes`, method: 'get' })
+
+// 共用檔案儲存（附件）
+export const uploadFile = (scope, file) => {
+  const fd = new FormData(); fd.append('file', file)
+  return request({ url: '/storage/upload', method: 'post', params: { scope }, data: fd, headers: { 'Content-Type': 'multipart/form-data' }, timeout: 600000 })
+}
+export const downloadFile = id => request({ url: `/storage/file/${id}`, method: 'get', responseType: 'blob', timeout: 600000 })
+export const getStorageConfig = () => request({ url: '/storage/config', method: 'get' })
+export const saveStorageConfig = data => request({ url: '/storage/config', method: 'put', data })
+export const testStorage = data => request({ url: '/storage/test', method: 'post', data, timeout: 60000 })
