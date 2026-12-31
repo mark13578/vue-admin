@@ -249,7 +249,12 @@ public class SysProfileController : ControllerBase
         if (SecurityUtils.VerifyPassword(newPassword, dbUser.Password ?? string.Empty))
             return Ok(AjaxResult.Error("新密碼不能與舊密碼相同"));
 
-        await _userService.ResetPwdAsync(loginUser.UserId, newPassword, loginUser.User.UserName);
+        await _userService.ResetPwdAsync(loginUser.UserId, newPassword, loginUser.User.UserName, bySelf: true);
+        if (loginUser.PwdChangeRequired)
+        {
+            loginUser.PwdChangeRequired = false;           // 改完密碼就解除限制，不必重新登入
+            await _tokenService.RefreshTokenAsync(loginUser);
+        }
         return Ok(AjaxResult.Success());
     }
 }

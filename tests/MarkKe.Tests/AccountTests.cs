@@ -18,11 +18,16 @@ public class AccountTests : IClassFixture<ApiFactory>
     private static async Task<JsonElement> J(HttpResponseMessage r) => await r.Content.ReadFromJsonAsync<JsonElement>();
     private static int Code(JsonElement j) => j.GetProperty("code").GetInt32();
 
+    /// <summary>沿用舊的參數鍵名，內容改為設定預設租戶的登入原則（驗證碼、註冊開關已從「參數設定」搬到登入原則）。</summary>
     private async Task SetConfigAsync(string key, string value)
     {
-        using var scope = _factory.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<MarkKeDbContext>();
-        await db.SysConfigs.Where(c => c.ConfigKey == key).ExecuteUpdateAsync(s => s.SetProperty(c => c.ConfigValue, value));
+        var on = string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
+        await PolicyTestHelper.SetAsync(_factory.Services, p =>
+        {
+            if (key == "sys.account.captchaEnabled") p.CaptchaEnabled = on;
+            else if (key == "sys.account.registerUser") p.RegisterEnabled = on;
+            else throw new ArgumentException(key);
+        });
     }
 
     private async Task<T> WithDb<T>(Func<MarkKeDbContext, Task<T>> f)

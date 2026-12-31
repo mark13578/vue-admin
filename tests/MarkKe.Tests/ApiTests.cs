@@ -30,7 +30,7 @@ public class ApiTests : IClassFixture<ApiFactory>
 
     // 回歸測試：列表端點不可因實體預設值而隱含篩選條件
     [Theory]
-    [InlineData("/system/config/list", 9)]
+    [InlineData("/system/config/list", 3)]
     [InlineData("/monitor/job/list", 3)]
     public async Task List_without_filters_returns_all_seeded_rows(string url, int expected)
     {

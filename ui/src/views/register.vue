@@ -9,6 +9,7 @@
           size="large"
           auto-complete="off"
           placeholder="租戶代碼（留空為預設租戶）"
+          @blur="onTenantChange"
         >
           <template #prefix><svg-icon icon-class="international" class="el-input__icon input-icon" /></template>
         </el-input>
@@ -154,8 +155,18 @@ function handleRegister() {
   })
 }
 
+// 驗證碼與註冊開關是依租戶設定的：租戶代碼改了就重新取得
+let lastTenantCode = registerForm.value.tenantCode || ""
+function onTenantChange() {
+  const code = (registerForm.value.tenantCode || "").trim()
+  if (code === lastTenantCode) return
+  lastTenantCode = code
+  registerForm.value.code = ""
+  getCode()
+}
+
 function getCode() {
-  getCodeImg().then(res => {
+  getCodeImg(registerForm.value.tenantCode).then(res => {
     captchaEnabled.value = res.captchaEnabled === undefined ? true : res.captchaEnabled
     tenantEnabled.value = res.tenantEnabled === true
     if (captchaEnabled.value) {

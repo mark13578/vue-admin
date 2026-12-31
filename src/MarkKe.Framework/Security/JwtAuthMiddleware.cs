@@ -78,8 +78,24 @@ public class JwtAuthMiddleware
             return;
         }
 
+        // 登入原則要求先改密碼（初始密碼或已過期）：改完之前只放行改密碼需要的幾個 API，其餘一律擋下
+        if (requiresAuth && loginUser is { PwdChangeRequired: true } && !IsAllowedWhilePasswordChangePending(context.Request.Path))
+        {
+            context.Response.StatusCode = 200;
+            context.Response.ContentType = "application/json; charset=utf-8";
+            var blocked = AjaxResult.Error(461, "您的密碼需要先修改才能繼續使用系統，請到「個人中心 > 修改密碼」更新密碼");
+            blocked["pwdChangeRequired"] = true;
+            await context.Response.WriteAsync(JsonSerializer.Serialize(blocked, JsonOpts));
+            return;
+        }
+
         await _next(context);
     }
+
+    /// <summary>必須先改密碼時仍可使用的路徑：取得自己的資訊與選單（前端才能顯示畫面）、登出、個人資料與改密碼。</summary>
+    private static bool IsAllowedWhilePasswordChangePending(PathString path)
+        => path.StartsWithSegments("/getInfo") || path.StartsWithSegments("/getRouters")
+           || path.StartsWithSegments("/logout") || path.StartsWithSegments("/system/user/profile");
 }
 
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = true)]

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using MarkKe.Common.Abstractions;
 using MarkKe.Common.Utils;
 using MarkKe.Data.Entities;
 
@@ -162,14 +163,8 @@ public static class DatabaseSeeder
         {
             db.SysConfigs.AddRange(
                 new SysConfig { ConfigId = 1, ConfigName = "主框架頁-預設佈景樣式名稱", ConfigKey = "sys.index.skinName", ConfigValue = "skin-blue", ConfigType = "Y", CreateBy = "admin", CreateTime = now, Remark = "藍色 skin-blue、綠色 skin-green、紫色 skin-purple、紅色 skin-red、黃色 skin-yellow" },
-                new SysConfig { ConfigId = 2, ConfigName = "使用者管理-帳號初始密碼", ConfigKey = "sys.user.initPassword", ConfigValue = "123456", ConfigType = "Y", CreateBy = "admin", CreateTime = now, Remark = "初始化密碼 123456" },
                 new SysConfig { ConfigId = 3, ConfigName = "主框架頁-側邊欄主題", ConfigKey = "sys.index.sideTheme", ConfigValue = "theme-dark", ConfigType = "Y", CreateBy = "admin", CreateTime = now, Remark = "深色主題 theme-dark，淺色主題 theme-light" },
-                new SysConfig { ConfigId = 4, ConfigName = "帳號自助-驗證碼開關", ConfigKey = "sys.account.captchaEnabled", ConfigValue = "true", ConfigType = "Y", CreateBy = "admin", CreateTime = now, Remark = "是否開啟驗證碼功能（true 開啟，false 關閉）" },
-                new SysConfig { ConfigId = 5, ConfigName = "帳號自助-是否開啟註冊功能", ConfigKey = "sys.account.registerUser", ConfigValue = "false", ConfigType = "Y", CreateBy = "admin", CreateTime = now, Remark = "是否開啟註冊使用者功能（true 開啟，false 關閉）" },
-                new SysConfig { ConfigId = 6, ConfigName = "使用者登入-黑名單列表", ConfigKey = "sys.login.blackIPList", ConfigValue = "", ConfigType = "Y", CreateBy = "admin", CreateTime = now, Remark = "設定登入 IP 黑名單限制，多個項目以 ; 分隔" },
-                new SysConfig { ConfigId = 7, ConfigName = "使用者管理-初始密碼修改策略", ConfigKey = "sys.account.initPasswordModify", ConfigValue = "0", ConfigType = "Y", CreateBy = "admin", CreateTime = now, Remark = "0：關閉提示，1：提醒使用者修改初始密碼" },
-                new SysConfig { ConfigId = 8, ConfigName = "使用者管理-密碼更新週期", ConfigKey = "sys.account.passwordValidateDays", ConfigValue = "0", ConfigType = "Y", CreateBy = "admin", CreateTime = now, Remark = "密碼更新週期（0 表示不限制）" },
-                new SysConfig { ConfigId = 9, ConfigName = "使用者管理-密碼字元範圍", ConfigKey = "sys.account.chrtype", ConfigValue = "0", ConfigType = "Y", CreateBy = "admin", CreateTime = now, Remark = "0 任意字元、1 數字、2 英文字母、3 英文與數字、4 含特殊符號" }
+                new SysConfig { ConfigId = 6, ConfigName = "使用者登入-黑名單列表", ConfigKey = "sys.login.blackIPList", ConfigValue = "", ConfigType = "Y", CreateBy = "admin", CreateTime = now, Remark = "設定登入 IP 黑名單限制，多個項目以 ; 分隔" }
             );
             await db.SaveChangesAsync(ct);
         }, ct);
@@ -196,6 +191,7 @@ public static class DatabaseSeeder
 
     private const long HealthMenuId = 118;
     private const long TenantMenuId = 119;
+    private const long LoginPolicyMenuId = 120;
 
     /// <summary>
     /// 對「已有資料」的資料庫補上新版新增的選單：系統監控 → 健康狀態、系統管理 → 租戶管理。
@@ -206,15 +202,87 @@ public static class DatabaseSeeder
     {
         await AddMenusIfMissingAsync(db, HealthMenuId, "monitor:health:list", parentId: 2, now => [HealthMenu(now)], ct);
         await AddMenusIfMissingAsync(db, TenantMenuId, "system:tenant:list", parentId: 1, TenantMenus, ct);
+
+        // 登入原則是租戶層級的設定：除了平台角色，每個租戶的「租戶管理員」角色也要拿到
+        if (await AddMenusIfMissingAsync(db, LoginPolicyMenuId, "system:loginPolicy:query", parentId: 1, LoginPolicyMenus, ct))
+        {
+            var tenantAdminRoleIds = await db.SysRoles.IgnoreQueryFilters().Where(r => r.RoleKey == "tenantadmin").Select(r => r.RoleId).ToListAsync(ct);
+            foreach (var roleId in tenantAdminRoleIds)
+                foreach (var menuId in new[] { LoginPolicyMenuId, 1110, 1111 })
+                    if (!await db.SysRoleMenus.AnyAsync(rm => rm.RoleId == roleId && rm.MenuId == menuId, ct))
+                        db.SysRoleMenus.Add(new SysRoleMenu { RoleId = roleId, MenuId = menuId });
+            await db.SaveChangesAsync(ct);
+        }
+
+        await MigrateLegacyLoginConfigAsync(db, ct);
     }
 
-    private static async Task AddMenusIfMissingAsync(MarkKeDbContext db, long menuId, string perms, long parentId,
+    /// <summary>
+    /// 舊版把驗證碼、註冊、初始密碼、密碼規則放在「參數設定」（全域、而且多半沒有真正生效）。
+    /// 改為租戶的登入原則後，把預設租戶現有的值搬過去並移除這幾筆參數，避免兩處設定互相矛盾。
+    /// </summary>
+    private static async Task MigrateLegacyLoginConfigAsync(MarkKeDbContext db, CancellationToken ct)
+    {
+        string[] keys = ["sys.account.captchaEnabled", "sys.account.registerUser", "sys.user.initPassword",
+                         "sys.account.initPasswordModify", "sys.account.passwordValidateDays", "sys.account.chrtype"];
+        var rows = await db.SysConfigs.Where(c => keys.Contains(c.ConfigKey)).ToListAsync(ct);
+        if (rows.Count == 0) return;
+
+        if (!await db.SysLoginPolicies.AnyAsync(ct))
+        {
+            string? V(string key) => rows.FirstOrDefault(r => r.ConfigKey == key)?.ConfigValue;
+            var policy = new LoginPolicy
+            {
+                CaptchaEnabled = !string.Equals(V("sys.account.captchaEnabled"), "false", StringComparison.OrdinalIgnoreCase),
+                RegisterEnabled = string.Equals(V("sys.account.registerUser"), "true", StringComparison.OrdinalIgnoreCase),
+                ForceChangeInitialPassword = V("sys.account.initPasswordModify") == "1",
+                PasswordValidDays = int.TryParse(V("sys.account.passwordValidateDays"), out var days) && days is > 0 and <= 3650 ? days : 0,
+            };
+            if (!string.IsNullOrEmpty(V("sys.user.initPassword"))) policy.InitialPassword = V("sys.user.initPassword")!;
+            switch (V("sys.account.chrtype"))
+            {
+                case "1": policy.RequireDigit = true; break;
+                case "2": policy.RequireLetter = true; break;
+                case "3": policy.RequireLetter = policy.RequireDigit = true; break;
+                case "4": policy.RequireLetter = policy.RequireDigit = policy.RequireSpecial = true; break;
+            }
+            // 舊的初始密碼可能不符合舊的字元範圍（舊版沒有真正檢查）。照搬規則，不替管理員改密碼；
+            // 管理員打開「登入原則」頁儲存時會被要求把初始密碼改成合規的。
+
+            db.SysLoginPolicies.Add(new SysLoginPolicy
+            {
+                TenantId = TenantConstants.DefaultTenantId, PolicyJson = policy.ToJson(),
+                CreateBy = "admin", CreateTime = DateTime.UtcNow, Remark = "由舊版參數設定搬遷"
+            });
+        }
+        db.SysConfigs.RemoveRange(rows);
+        await db.SaveChangesAsync(ct);
+    }
+
+    private static SysMenu[] LoginPolicyMenus(DateTime now)
+    {
+        SysMenu M(long id, string name, long parent, int order, string path, string? comp, string type, string perms, string icon) => new()
+        {
+            MenuId = id, MenuName = name, ParentId = parent, OrderNum = order, Path = path, Component = comp, Query = "", RouteName = "",
+            IsFrame = 1, IsCache = 0, MenuType = type, Visible = "0", Status = "0", Perms = perms, Icon = icon,
+            CreateBy = "admin", CreateTime = now, Remark = type == "C" ? "不需要請停用，勿刪除" : ""
+        };
+        return
+        [
+            M(LoginPolicyMenuId, "登入原則", 1, 11, "loginPolicy", "system/loginPolicy/index", "C", "system:loginPolicy:query", "lock"),
+            M(1110, "登入原則查詢", LoginPolicyMenuId, 1, "", "", "F", "system:loginPolicy:query", "#"),
+            M(1111, "登入原則修改", LoginPolicyMenuId, 2, "", "", "F", "system:loginPolicy:edit", "#"),
+        ];
+    }
+
+    /// <summary>補進缺少的選單；有實際補進去回傳 true。</summary>
+    private static async Task<bool> AddMenusIfMissingAsync(MarkKeDbContext db, long menuId, string perms, long parentId,
         Func<DateTime, SysMenu[]> build, CancellationToken ct)
     {
-        if (await db.SysMenus.AnyAsync(m => m.MenuId == menuId || m.Perms == perms, ct)) return;
+        if (await db.SysMenus.AnyAsync(m => m.MenuId == menuId || m.Perms == perms, ct)) return false;
 
         // 父層不存在（被刪除或改過）就不補，交給管理員自行處理
-        if (!await db.SysMenus.AnyAsync(m => m.MenuId == parentId, ct)) return;
+        if (!await db.SysMenus.AnyAsync(m => m.MenuId == parentId, ct)) return false;
 
         var menus = build(DateTime.UtcNow);
         await InsertWithIdentityAsync(db, "sys_menu", async () =>
@@ -228,6 +296,7 @@ public static class DatabaseSeeder
             foreach (var m in menus)
                 db.SysRoleMenus.Add(new SysRoleMenu { RoleId = roleId, MenuId = m.MenuId });
         await db.SaveChangesAsync(ct);
+        return true;
     }
 
     private static SysMenu[] TenantMenus(DateTime now)
@@ -322,6 +391,10 @@ public static class DatabaseSeeder
             M(1102, "租戶修改", TenantMenuId, 3, "", "", "F", "system:tenant:edit", "#"),
             M(1103, "租戶刪除", TenantMenuId, 4, "", "", "F", "system:tenant:remove", "#"),
             M(1104, "重設租戶密碼", TenantMenuId, 5, "", "", "F", "system:tenant:resetPwd", "#"),
+
+            M(LoginPolicyMenuId, "登入原則", 1, 11, "loginPolicy", "system/loginPolicy/index", "C", "system:loginPolicy:query", "lock"),
+            M(1110, "登入原則查詢", LoginPolicyMenuId, 1, "", "", "F", "system:loginPolicy:query", "#"),
+            M(1111, "登入原則修改", LoginPolicyMenuId, 2, "", "", "F", "system:loginPolicy:edit", "#"),
 
             M(500, "操作日誌", 108, 1, "operlog", "monitor/operlog/index", "C", "monitor:operlog:list", "form"),
             M(501, "登入紀錄", 108, 2, "logininfor", "monitor/logininfor/index", "C", "monitor:logininfor:list", "logininfor"),

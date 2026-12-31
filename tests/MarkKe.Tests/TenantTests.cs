@@ -30,12 +30,18 @@ public class TenantTests : IClassFixture<ApiFactory>, IDisposable
     private static async Task<JsonElement> J(HttpResponseMessage r) => await r.Content.ReadFromJsonAsync<JsonElement>();
     private static int Code(JsonElement j) => j.GetProperty("code").GetInt32();
 
-    private static async Task DisableCaptchaAsync(IServiceProvider sp)
+    private static async Task DisableCaptchaAsync(IServiceProvider sp, string? tenantCode = null)
     {
+        await PolicyTestHelper.SetAsync(sp, p => p.CaptchaEnabled = false);                 // 預設租戶（平台）
+        if (!string.IsNullOrWhiteSpace(tenantCode)) await PolicyTestHelper.SetAsync(sp, p => p.CaptchaEnabled = false, tenantCode);
+    }
+
+    private static async Task<bool> TenantExistsAsync(IServiceProvider sp, string? code)
+    {
+        if (string.IsNullOrWhiteSpace(code)) return false;
         using var scope = sp.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<MarkKeDbContext>();
-        await db.SysConfigs.Where(c => c.ConfigKey == "sys.account.captchaEnabled")
-            .ExecuteUpdateAsync(s => s.SetProperty(c => c.ConfigValue, "false"));
+        var c = code.Trim().ToLowerInvariant();
+        return await scope.ServiceProvider.GetRequiredService<MarkKeDbContext>().SysTenants.AnyAsync(t => t.TenantCode == c);
     }
 
     private static async Task<JsonElement> LoginRawAsync(HttpClient c, string user, string pwd, string? tenantCode)
@@ -43,7 +49,7 @@ public class TenantTests : IClassFixture<ApiFactory>, IDisposable
 
     private static async Task<HttpClient> LoginAsync(WebApplicationFactory<Program> f, string user, string pwd, string? tenantCode)
     {
-        await DisableCaptchaAsync(f.Services);
+        await DisableCaptchaAsync(f.Services, await TenantExistsAsync(f.Services, tenantCode) ? tenantCode : null);
         var client = f.CreateClient();
         var j = await LoginRawAsync(client, user, pwd, tenantCode);
         Assert.Equal(200, Code(j));
@@ -128,6 +134,7 @@ public class TenantTests : IClassFixture<ApiFactory>, IDisposable
     {
         await DisableCaptchaAsync(_multi.Services);
         await CreateTenantAsync(_multi.Services, "ok-corp");
+        await DisableCaptchaAsync(_multi.Services, "ok-corp");       // 新租戶的登入原則預設需要驗證碼
         var client = _multi.CreateClient();
 
         Assert.True((await J(await client.GetAsync("/captchaImage"))).GetProperty("tenantEnabled").GetBoolean());
@@ -259,18 +266,29 @@ public class TenantTests : IClassFixture<ApiFactory>, IDisposable
 
                 // 還原成「升級前」的樣子：拿掉租戶欄位、索引與租戶資料表
 #pragma warning disable EF1002 // 資料表名稱來自程式內的常數清單，不是外部輸入
-                foreach (var table in MarkKeDbContext.TenantScopedTables)
+                foreach (var table in MarkKeDbContext.TenantScopedTables.Where(t => t != "sys_login_policy"))
                 {
                     await db.Database.ExecuteSqlRawAsync(TestDatabase.DropIndexSql(MarkKeDbContext.TenantIndexName(table), table));
                     await db.Database.ExecuteSqlRawAsync($"ALTER TABLE {TestDatabase.Q(table)} DROP COLUMN {TestDatabase.Q("tenant_id")}");
                 }
                 await db.Database.ExecuteSqlRawAsync($"DROP TABLE {TestDatabase.Q("sys_tenant")}");
+                await db.Database.ExecuteSqlRawAsync($"DROP TABLE {TestDatabase.Q("sys_login_policy")}");      // 舊版沒有登入原則表
 #pragma warning restore EF1002
                 await db.Database.ExecuteSqlRawAsync("ALTER TABLE sys_job DROP COLUMN tenant_id");
 
                 // 舊版沒有「租戶管理」選單（編號 119、1100–1104）
                 await db.Database.ExecuteSqlRawAsync("DELETE FROM sys_role_menu WHERE menu_id = 119 OR menu_id BETWEEN 1100 AND 1104");
                 await db.Database.ExecuteSqlRawAsync("DELETE FROM sys_menu WHERE menu_id = 119 OR menu_id BETWEEN 1100 AND 1104");
+                await db.Database.ExecuteSqlRawAsync("DELETE FROM sys_role_menu WHERE menu_id = 120 OR menu_id BETWEEN 1110 AND 1111");
+                await db.Database.ExecuteSqlRawAsync("DELETE FROM sys_menu WHERE menu_id = 120 OR menu_id BETWEEN 1110 AND 1111");
+
+                // 舊版把驗證碼、註冊、密碼規則放在「參數設定」
+                db.SysConfigs.AddRange(
+                    new SysConfig { ConfigName = "驗證碼", ConfigKey = "sys.account.captchaEnabled", ConfigValue = "false", ConfigType = "Y" },
+                    new SysConfig { ConfigName = "註冊", ConfigKey = "sys.account.registerUser", ConfigValue = "true", ConfigType = "Y" },
+                    new SysConfig { ConfigName = "字元", ConfigKey = "sys.account.chrtype", ConfigValue = "3", ConfigType = "Y" },
+                    new SysConfig { ConfigName = "週期", ConfigKey = "sys.account.passwordValidateDays", ConfigValue = "90", ConfigType = "Y" });
+                await db.SaveChangesAsync();
             }
 
             // 一般啟動流程：這時資料庫是舊結構，升級後資料不能少
@@ -287,6 +305,15 @@ public class TenantTests : IClassFixture<ApiFactory>, IDisposable
                 // 排程工作補上「執行租戶」欄位，既有工作歸入預設租戶
                 Assert.Equal(3, await db.SysJobs.CountAsync(j => j.TenantId == TenantConstants.DefaultTenantId));
 
+                // 登入原則：補上資料表與選單，舊的「參數設定」值搬進預設租戶的登入原則，舊參數移除
+                var policy = LoginPolicy.FromJson((await db.SysLoginPolicies.SingleAsync()).PolicyJson);
+                Assert.False(policy.CaptchaEnabled);
+                Assert.True(policy.RegisterEnabled);
+                Assert.True(policy.RequireLetter && policy.RequireDigit && !policy.RequireSpecial);
+                Assert.Equal(90, policy.PasswordValidDays);
+                Assert.False(await db.SysConfigs.AnyAsync(c => c.ConfigKey.StartsWith("sys.account.")));
+                Assert.Equal(3, await db.SysMenus.CountAsync(m => m.MenuId == 120 || (m.MenuId >= 1110 && m.MenuId <= 1111)));
+
                 // 升級時補上「租戶管理」選單與按鈕，原本能看伺服器監控（平台層級）的角色一併取得
                 Assert.Equal(6, await db.SysMenus.CountAsync(m => m.MenuId == 119 || (m.MenuId >= 1100 && m.MenuId <= 1104)));
                 Assert.Equal(6, await db.SysRoleMenus.CountAsync(rm => rm.RoleId == 2 && (rm.MenuId == 119 || (rm.MenuId >= 1100 && rm.MenuId <= 1104))));
@@ -297,6 +324,7 @@ public class TenantTests : IClassFixture<ApiFactory>, IDisposable
             {
                 await DatabaseSeeder.InitializeAsync(db);
                 Assert.Equal(1, await db.SysTenants.CountAsync());
+                Assert.Equal(1, await db.SysLoginPolicies.CountAsync());
                 Assert.Equal(6, await db.SysMenus.CountAsync(m => m.MenuId == 119 || (m.MenuId >= 1100 && m.MenuId <= 1104)));
             }
         }

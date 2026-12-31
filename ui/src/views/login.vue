@@ -9,6 +9,7 @@
           size="large"
           auto-complete="off"
           placeholder="租戶代碼（留空為預設租戶）"
+          @blur="onTenantChange"
         >
           <template #prefix><svg-icon icon-class="international" class="el-input__icon input-icon" /></template>
         </el-input>
@@ -135,7 +136,12 @@ function handleLogin() {
         Cookies.remove("rememberMe")
       }
       // 呼叫action的登入方法
-      userStore.login(loginForm.value).then(() => {
+      userStore.login(loginForm.value).then((res) => {
+        if (res && res.pwdChangeRequired) {
+          // 初始密碼或密碼已過期：先帶去改密碼，改完才能使用其他功能
+          router.push({ name: "Profile", params: { activeTab: "resetPwd" } })
+          return
+        }
         const query = route.query
         const otherQueryParams = Object.keys(query).reduce((acc, cur) => {
           if (cur !== "redirect") {
@@ -155,8 +161,18 @@ function handleLogin() {
   })
 }
 
+// 驗證碼與註冊開關是依租戶設定的：租戶代碼改了就重新取得
+let lastTenantCode = loginForm.value.tenantCode || ""
+function onTenantChange() {
+  const code = (loginForm.value.tenantCode || "").trim()
+  if (code === lastTenantCode) return
+  lastTenantCode = code
+  loginForm.value.code = ""
+  getCode()
+}
+
 function getCode() {
-  getCodeImg().then(res => {
+  getCodeImg(loginForm.value.tenantCode).then(res => {
     captchaEnabled.value = res.captchaEnabled === undefined ? true : res.captchaEnabled
     register.value = res.registerEnabled === undefined ? false : res.registerEnabled
     tenantEnabled.value = res.tenantEnabled === true
@@ -180,8 +196,8 @@ function getCookie() {
   }
 }
 
-getCode()
 getCookie()
+getCode()
 </script>
 
 <style lang='scss' scoped>

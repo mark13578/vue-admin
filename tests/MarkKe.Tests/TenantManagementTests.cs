@@ -29,11 +29,13 @@ public class TenantManagementTests : IClassFixture<ApiFactory>, IDisposable
 
     private async Task<HttpClient> LoginAsync(string user, string pwd, string? tenantCode)
     {
-        using (var scope = _multi.Services.CreateScope())
+        await PolicyTestHelper.SetAsync(_multi.Services, p => p.CaptchaEnabled = false);      // 預設租戶（平台）
+        if (!string.IsNullOrWhiteSpace(tenantCode))
         {
-            var db = scope.ServiceProvider.GetRequiredService<MarkKeDbContext>();
-            await db.SysConfigs.Where(c => c.ConfigKey == "sys.account.captchaEnabled")
-                .ExecuteUpdateAsync(s => s.SetProperty(c => c.ConfigValue, "false"));
+            using var scope = _multi.Services.CreateScope();
+            var code = tenantCode.Trim().ToLowerInvariant();
+            if (await scope.ServiceProvider.GetRequiredService<MarkKeDbContext>().SysTenants.AnyAsync(t => t.TenantCode == code))
+                await PolicyTestHelper.SetAsync(_multi.Services, p => p.CaptchaEnabled = false, tenantCode);
         }
         var client = _multi.CreateClient();
         var j = await J(await client.PostAsJsonAsync("/login", new { username = user, password = pwd, code = "", uuid = "", tenantCode }));
@@ -53,6 +55,7 @@ public class TenantManagementTests : IClassFixture<ApiFactory>, IDisposable
         var platform = await LoginAsync("admin", "admin123", null);
         var j = await J(await platform.PostAsJsonAsync("/system/tenant", NewTenant(code, code + " 公司", "boss", pwd)));
         Assert.Equal(200, Code(j));
+        await PolicyTestHelper.SetAsync(_multi.Services, p => p.CaptchaEnabled = false, code);   // 新租戶的登入原則預設需要驗證碼
         using var scope = _multi.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<MarkKeDbContext>();
         return (platform, (await db.SysTenants.SingleAsync(t => t.TenantCode == code)).TenantId);
@@ -230,6 +233,7 @@ public class TenantManagementTests : IClassFixture<ApiFactory>, IDisposable
         Assert.False(await db.SysRoles.IgnoreQueryFilters().AnyAsync(x => x.TenantId == id));
         Assert.False(await db.SysPosts.IgnoreQueryFilters().AnyAsync(x => x.TenantId == id));
         Assert.False(await db.SysLogininfors.IgnoreQueryFilters().AnyAsync(x => x.TenantId == id));
+        Assert.False(await db.SysLoginPolicies.IgnoreQueryFilters().AnyAsync(x => x.TenantId == id));
         Assert.NotEqual(200, Code(await LoginRawAsync("boss", "boss12345", "gone-co")));
 
         // 其他租戶（預設租戶）的資料完全不受影響

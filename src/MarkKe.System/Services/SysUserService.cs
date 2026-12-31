@@ -5,6 +5,7 @@ using MarkKe.Common.Exceptions;
 using MarkKe.Common.Utils;
 using MarkKe.Data;
 using MarkKe.Data.Entities;
+using MarkKe.Framework.Services;
 
 namespace MarkKe.System.Services;
 
@@ -12,7 +13,13 @@ public class SysUserService
 {
     private readonly MarkKeDbContext _db;
 
-    public SysUserService(MarkKeDbContext db) => _db = db;
+    private readonly LoginPolicyService _policyService;
+
+    public SysUserService(MarkKeDbContext db, LoginPolicyService policyService)
+    {
+        _db = db;
+        _policyService = policyService;
+    }
 
     public async Task<TableDataInfo> SelectUserPageAsync(SysUser query, PageQuery page)
     {
@@ -89,10 +96,15 @@ public class SysUserService
 
     public async Task<int> InsertUserAsync(SysUser user)
     {
-        user.Password = SecurityUtils.HashPassword(string.IsNullOrWhiteSpace(user.Password) ? "123456" : user.Password);
+        // 沒填密碼就用租戶登入原則的初始密碼；有填就必須符合密碼規則
+        var policy = await _policyService.GetAsync();
+        if (string.IsNullOrWhiteSpace(user.Password)) user.Password = policy.InitialPassword;
+        else LoginPolicyService.EnsurePasswordValid(policy, user.Password);
+        user.Password = SecurityUtils.HashPassword(user.Password);
         user.DelFlag = MarkKeConstants.DelFlagExist;
         user.CreateTime = DateTime.UtcNow;
-        user.PwdUpdateDate = DateTime.UtcNow;
+        // 管理員設定的密碼：原則要求首次登入改密碼時，不記錄更新時間（登入時會被視為「尚未自己改過」）
+        user.PwdUpdateDate = policy.ForceChangeInitialPassword ? null : DateTime.UtcNow;
         _db.SysUsers.Add(user);
         var rows = await _db.SaveChangesAsync();
 
@@ -130,12 +142,19 @@ public class SysUserService
         return await _db.SaveChangesAsync();
     }
 
-    public async Task<int> ResetPwdAsync(long userId, string newPassword, string? updateBy)
+    /// <summary>
+    /// 設定密碼。管理員重設（<paramref name="bySelf"/> = false）時留空會使用初始密碼，且依原則可能要求使用者下次登入先改密碼；
+    /// 使用者自己改（<paramref name="bySelf"/> = true）一律必須符合密碼規則，並結束「必須改密碼」狀態。
+    /// </summary>
+    public async Task<int> ResetPwdAsync(long userId, string? newPassword, string? updateBy, bool bySelf = false)
     {
         var existing = await _db.SysUsers.FirstOrDefaultAsync(u => u.UserId == userId);
         if (existing is null) return 0;
-        existing.Password = SecurityUtils.HashPassword(newPassword);
-        existing.PwdUpdateDate = DateTime.UtcNow;
+        var policy = await _policyService.GetAsync();
+        if (!bySelf && string.IsNullOrWhiteSpace(newPassword)) newPassword = policy.InitialPassword;
+        else LoginPolicyService.EnsurePasswordValid(policy, newPassword);
+        existing.Password = SecurityUtils.HashPassword(newPassword!);
+        existing.PwdUpdateDate = !bySelf && policy.ForceChangeInitialPassword ? null : DateTime.UtcNow;
         existing.UpdateBy = updateBy;
         existing.UpdateTime = DateTime.UtcNow;
         return await _db.SaveChangesAsync();

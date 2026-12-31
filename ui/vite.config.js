@@ -2,7 +2,7 @@ import { defineConfig, loadEnv } from 'vite'
 import path from 'path'
 import createVitePlugins from './vite/plugins'
 
-const baseUrl = 'http://localhost:5297' // 后端接口
+const baseUrl = process.env.VITE_PROXY_TARGET || 'http://localhost:5297' // 後端介面（可用環境變數 VITE_PROXY_TARGET 改指向別的後端）
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode, command }) => {

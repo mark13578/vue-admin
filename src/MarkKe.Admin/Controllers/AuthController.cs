@@ -45,8 +45,11 @@ public class AuthController : ControllerBase
 
     [AllowAnonymous]
     [HttpGet("captchaImage")]
-    public async Task<IActionResult> GetCaptchaImage()
+    public async Task<IActionResult> GetCaptchaImage([FromQuery] string? tenantCode = null)
     {
+        // 驗證碼、註冊是否開放都是租戶的登入原則：依登入頁填的租戶代碼決定；
+        // 代碼不存在、停用或到期時改用預設租戶（平台）的原則，不透露租戶是否存在
+        if (_loginService.IsTenantEnabled) await _loginService.UseTenantForPublicPageAsync(tenantCode);
         var ajax = AjaxResult.Success();
         var captchaEnabled = await _loginService.IsCaptchaEnabledAsync();
         ajax["captchaEnabled"] = captchaEnabled;
@@ -67,9 +70,10 @@ public class AuthController : ControllerBase
     [HttpPost("login")]
     public async Task<IActionResult> Login([FromBody] LoginBody body)
     {
-        var token = await _loginService.LoginAsync(body.Username, body.Password, body.Code, body.Uuid, HttpContext, body.TenantCode);
+        var result = await _loginService.LoginAsync(body.Username, body.Password, body.Code, body.Uuid, HttpContext, body.TenantCode);
         var ajax = AjaxResult.Success();
-        ajax["token"] = token;
+        ajax["token"] = result.Token;
+        ajax["pwdChangeRequired"] = result.PwdChangeRequired;   // true：前端先帶使用者去改密碼
         return Ok(ajax);
     }
 
@@ -122,6 +126,7 @@ public class AuthController : ControllerBase
         ajax["user"] = user;
         ajax["roles"] = roles;
         ajax["permissions"] = permissions;
+        ajax["pwdChangeRequired"] = loginUser.PwdChangeRequired;
 
         // 平台管理員目前進入了哪個租戶（沒有就是 null），前端據此顯示提示列
         if (_tenantContext.TenantId != _tenantContext.HomeTenantId)

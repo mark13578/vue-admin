@@ -89,14 +89,15 @@ export function updateUserProfile(data) {
 
 // 使用者密碼重置
 export function updateUserPwd(oldPassword, newPassword) {
-  const data = {
+  // 後端以查詢字串接收（舊的做法送 JSON 本文會被擋成 400，個人中心改密碼因此一直失敗）
+  const params = {
     oldPassword,
     newPassword
   }
   return request({
     url: '/system/user/profile/updatePwd',
     method: 'put',
-    data: data
+    params
   })
 }
 

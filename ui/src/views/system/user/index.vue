@@ -208,7 +208,6 @@ const title = ref("")
 const dateRange = ref([])
 const deptOptions = ref(undefined)
 const enabledDeptOptions = ref(undefined)
-const initPassword = ref(undefined)
 const postOptions = ref([])
 const roleOptions = ref([])
 // 列顯隱資訊
@@ -408,7 +407,7 @@ function handleAdd() {
     roleOptions.value = response.roles
     open.value = true
     title.value = "新增使用者"
-    form.value.password = initPassword.value
+    form.value.password = undefined   // 留白：由後端套用登入原則的初始密碼
   })
 }
 
@@ -452,8 +451,5 @@ function submitForm() {
 onMounted(() => {
   getDeptTree()
   getList()
-  proxy.getConfigKey("sys.user.initPassword").then(response => {
-    initPassword.value = response.msg
-  })
 })
 </script>

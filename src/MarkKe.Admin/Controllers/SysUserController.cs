@@ -108,7 +108,7 @@ public class SysUserController : ControllerBase
     {
         if (SecurityUtils.IsAdmin(user.UserId))
             return Ok(AjaxResult.Error("不允許重設超級管理員密碼"));
-        await _userService.ResetPwdAsync(user.UserId, user.Password ?? "123456", CurrentUserName);
+        await _userService.ResetPwdAsync(user.UserId, user.Password, CurrentUserName);
         return Ok(AjaxResult.Success());
     }
 

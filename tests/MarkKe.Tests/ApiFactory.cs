@@ -34,10 +34,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         var client = CreateClient();
         using (var scope = Services.CreateScope())
         {
-            var db = scope.ServiceProvider.GetRequiredService<MarkKeDbContext>();
-            await db.SysConfigs.Where(c => c.ConfigKey == "sys.account.captchaEnabled")
-                .ExecuteUpdateAsync(s => s.SetProperty(c => c.ConfigValue, "false"));
         }
+        await PolicyTestHelper.SetAsync(Services, p => p.CaptchaEnabled = false);
         var resp = await client.PostAsJsonAsync("/login", new { username = "admin", password = "admin123", code = "", uuid = "" });
         var json = await resp.Content.ReadFromJsonAsync<JsonElement>();
         var token = json.GetProperty("token").GetString();
@@ -52,4 +50,32 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         try { if (Directory.Exists(GeneratorRoot)) Directory.Delete(GeneratorRoot, true); } catch { }
         _database.Dispose();
     }
+}
+
+
+/// <summary>測試用：直接改某個租戶的登入原則（不經過 API）。</summary>
+public static class PolicyTestHelper
+{
+    public static async Task SetAsync(IServiceProvider sp, Action<MarkKe.Common.Abstractions.LoginPolicy> change, string? tenantCode = null)
+    {
+        using var scope = sp.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<MarkKeDbContext>();
+        var code = string.IsNullOrWhiteSpace(tenantCode) ? MarkKe.Common.Abstractions.TenantConstants.DefaultTenantCode : tenantCode.Trim().ToLowerInvariant();
+        var tenantId = await db.SysTenants.Where(t => t.TenantCode == code).Select(t => t.TenantId).SingleAsync();
+        if (scope.ServiceProvider.GetRequiredService<MarkKe.Common.Abstractions.ITenantContext>() is MarkKe.Common.Abstractions.TenantContext tc) tc.Use(tenantId);   // 以該租戶的身分寫入
+        var row = await db.SysLoginPolicies.IgnoreQueryFilters().Where(p => p.TenantId == tenantId).FirstOrDefaultAsync();
+        var policy = MarkKe.Common.Abstractions.LoginPolicy.FromJson(row?.PolicyJson);
+        change(policy);
+        if (row is null) db.SysLoginPolicies.Add(new MarkKe.Data.Entities.SysLoginPolicy { TenantId = tenantId, PolicyJson = policy.ToJson() });
+        else row.PolicyJson = policy.ToJson();
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>把整份原則換成指定內容（逐一複製屬性）。</summary>
+    public static Task ReplaceAsync(IServiceProvider sp, MarkKe.Common.Abstractions.LoginPolicy replacement, string? tenantCode = null)
+        => SetAsync(sp, p =>
+        {
+            foreach (var prop in typeof(MarkKe.Common.Abstractions.LoginPolicy).GetProperties().Where(x => x.CanWrite))
+                prop.SetValue(p, prop.GetValue(replacement));
+        }, tenantCode);
 }

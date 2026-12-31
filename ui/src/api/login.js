@@ -58,9 +58,10 @@ export function logout() {
 }
 
 // 獲取驗證碼
-export function getCodeImg() {
+export function getCodeImg(tenantCode) {
   return request({
     url: '/captchaImage',
+    params: { tenantCode: (tenantCode || '').trim() || undefined },
     headers: {
       isToken: false
     },

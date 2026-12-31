@@ -21,6 +21,7 @@ public class SysLoginService
     private readonly ITenantContext _tenantContext;
     private readonly ITenantProvider _tenantProvider;
     private readonly IConfiguration _config;
+    private readonly LoginPolicyService _policyService;
 
     public SysLoginService(
         MarkKeDbContext db,
@@ -30,8 +31,10 @@ public class SysLoginService
         IEnumerable<IAuthProvider> externalAuthProviders,
         ITenantContext tenantContext,
         ITenantProvider tenantProvider,
-        IConfiguration config)
+        IConfiguration config,
+        LoginPolicyService policyService)
     {
+        _policyService = policyService;
         _tenantContext = tenantContext;
         _tenantProvider = tenantProvider;
         _config = config;
@@ -59,15 +62,47 @@ public class SysLoginService
         if (_tenantContext is TenantContext writable) writable.Use(tenant.TenantId);
     }
 
-    public async Task<string> LoginAsync(string username, string password, string? code, string? uuid, HttpContext? httpContext, string? tenantCode = null)
+    /// <summary>
+    /// 同 <see cref="UseTenantAsync"/>，但租戶有問題時不丟例外，改回傳 false（這個請求的租戶維持預設）。
+    /// 登入與註冊要先依租戶的登入原則決定要不要驗證碼，驗證碼通過後才可以告訴對方租戶代碼有問題，
+    /// 否則沒有驗證碼就能一直探測有哪些租戶。
+    /// </summary>
+    private async Task<bool> TryUseTenantAsync(string? tenantCode)
     {
-        bool captchaEnabled = await IsCaptchaEnabledAsync();
-        if (captchaEnabled)
-        {
-            await ValidateCaptchaAsync(code, uuid);
-        }
+        try { await UseTenantAsync(tenantCode); return true; }
+        catch (ServiceException) { return false; }
+    }
 
-        await UseTenantAsync(tenantCode);
+    private const string TenantErrorMessage = "租戶代碼不存在、已停用或已到期";
+
+    /// <summary>登入失敗計數的鍵：以租戶與帳號（不分大小寫）為單位，帳號不存在也計數，避免用鎖定與否探測帳號。</summary>
+    private string FailureKey(string username) => $"login_err_cnt:{_tenantContext.TenantId}:{username.Trim().ToLowerInvariant()}";
+
+    private async Task CountFailureAsync(string username, LoginPolicy policy)
+    {
+        if (policy.MaxLoginFailures <= 0 || string.IsNullOrWhiteSpace(username)) return;
+        var key = FailureKey(username);
+        var failures = await _cache.GetAsync<int?>(key) ?? 0;
+        await _cache.SetAsync(key, failures + 1, TimeSpan.FromMinutes(policy.LockoutMinutes));
+    }
+
+    /// <summary>登入結果：<see cref="PwdChangeRequired"/> 為 true 時，前端要先帶使用者去改密碼。</summary>
+    public record LoginResult(string Token, bool PwdChangeRequired);
+
+    public async Task<LoginResult> LoginAsync(string username, string password, string? code, string? uuid, HttpContext? httpContext, string? tenantCode = null)
+    {
+        // 租戶有問題時租戶範圍維持預設租戶，所以這裡套用的是預設租戶（平台）的登入原則
+        var tenantOk = await TryUseTenantAsync(tenantCode);
+        var policy = await _policyService.GetAsync();
+        if (policy.CaptchaEnabled) await ValidateCaptchaAsync(code, uuid);
+        if (!tenantOk) throw new ServiceException(TenantErrorMessage);
+
+        if (policy.MaxLoginFailures > 0 && !string.IsNullOrWhiteSpace(username)
+            && await _cache.GetAsync<int?>(FailureKey(username)) >= policy.MaxLoginFailures)
+        {
+            await RecordLogininforAsync(username, MarkKeConstants.Fail, "登入失敗次數過多，帳號暫時鎖定", httpContext);
+            throw new ServiceException($"登入失敗次數過多，請 {policy.LockoutMinutes} 分鐘後再試");
+        }
 
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
         {
@@ -79,6 +114,7 @@ public class SysLoginService
         if (user is null)
         {
             await RecordLogininforAsync(username, MarkKeConstants.Fail, "登入帳號不存在", httpContext);
+            await CountFailureAsync(username, policy);
             throw new UserPasswordNotMatchException();
         }
 
@@ -103,6 +139,7 @@ public class SysLoginService
             if (!extResult.Succeeded)
             {
                 await RecordLogininforAsync(username, MarkKeConstants.Fail, extResult.ErrorMessage ?? "外部認證失敗", httpContext);
+                await CountFailureAsync(username, policy);
                 throw new UserPasswordNotMatchException();
             }
         }
@@ -111,6 +148,7 @@ public class SysLoginService
             if (!SecurityUtils.VerifyPassword(password, user.Password ?? string.Empty))
             {
                 await RecordLogininforAsync(username, MarkKeConstants.Fail, "密碼錯誤", httpContext);
+                await CountFailureAsync(username, policy);
                 throw new UserPasswordNotMatchException();
             }
         }
@@ -125,6 +163,11 @@ public class SysLoginService
         await _db.SaveChangesAsync();
 
         await RecordLogininforAsync(username, MarkKeConstants.Success, "登入成功", httpContext);
+        await _cache.RemoveAsync(FailureKey(username));
+
+        // 只有本機密碼的帳號適用密碼更新規則（外部認證的密碼不在這裡管理）
+        var mustChange = string.Equals(user.AuthSource, "local", StringComparison.OrdinalIgnoreCase)
+                         && policy.IsPasswordChangeRequired(user.PwdUpdateDate, DateTime.UtcNow);
 
         var perms = await _permissionService.GetMenuPermissionAsync(user);
         var loginUser = new LoginUser
@@ -132,32 +175,41 @@ public class SysLoginService
             UserId = user.UserId,
             TenantId = user.TenantId,
             DeptId = user.DeptId,
+            PwdChangeRequired = mustChange,
             Permissions = perms,
             User = user
         };
 
-        return await _tokenService.CreateTokenAsync(loginUser, httpContext);
+        return new LoginResult(await _tokenService.CreateTokenAsync(loginUser, httpContext), mustChange);
     }
 
     // ------------------------------------------------------------------ 註冊
-    public async Task<bool> IsRegisterEnabledAsync()
-    {
-        var cfg = await _db.SysConfigs.AsNoTracking().FirstOrDefaultAsync(c => c.ConfigKey == "sys.account.registerUser");
-        return string.Equals(cfg?.ConfigValue, "true", StringComparison.OrdinalIgnoreCase);   // 未設定視為關閉
-    }
+    /// <summary>目前租戶是否開放自助註冊（呼叫前要先決定租戶，見 <see cref="UseTenantForPublicPageAsync"/>）。</summary>
+    public async Task<bool> IsRegisterEnabledAsync() => (await _policyService.GetAsync()).RegisterEnabled;
+
+    /// <summary>
+    /// 登入頁在取得驗證碼前先依租戶代碼決定租戶，才能套用該租戶的登入原則。
+    /// 租戶不存在、停用或到期時回傳 false，這個請求的租戶範圍維持預設租戶，等於套用平台的原則，不透露租戶是否存在。
+    /// </summary>
+    public Task<bool> UseTenantForPublicPageAsync(string? tenantCode) => TryUseTenantAsync(tenantCode);
+
+    /// <summary>登入頁顯示用：目前租戶的密碼規則一句話描述。</summary>
+    public async Task<string> GetPasswordRuleTextAsync() => (await _policyService.GetAsync()).DescribePasswordRule();
 
     /// <summary>自助註冊：需系統參數 sys.account.registerUser=true；開啟驗證碼時一併驗證。建立的帳號沒有任何角色。</summary>
     public async Task RegisterAsync(string? username, string? password, string? code, string? uuid, HttpContext? httpContext, string? tenantCode = null)
     {
-        if (!await IsRegisterEnabledAsync()) throw new ServiceException("當前系統沒有開啟註冊功能！");
-        if (await IsCaptchaEnabledAsync()) await ValidateCaptchaAsync(code, uuid);
-        await UseTenantAsync(tenantCode);
+        var tenantOk = await TryUseTenantAsync(tenantCode);
+        var policy = await _policyService.GetAsync();
+        if (!policy.RegisterEnabled) throw new ServiceException("當前系統沒有開啟註冊功能！");
+        if (policy.CaptchaEnabled) await ValidateCaptchaAsync(code, uuid);
+        if (!tenantOk) throw new ServiceException(TenantErrorMessage);
 
         username = username?.Trim();
         if (string.IsNullOrEmpty(username)) throw new ServiceException("使用者帳號不能為空");
         if (string.IsNullOrEmpty(password)) throw new ServiceException("使用者密碼不能為空");
         if (username.Length is < 2 or > 20) throw new ServiceException("帳號長度必須介於 2 和 20 個字元之間");
-        if (password.Length is < 5 or > 20) throw new ServiceException("密碼長度必須介於 5 和 20 個字元之間");
+        LoginPolicyService.EnsurePasswordValid(policy, password);
 
         // 含已刪除的帳號一併視為已存在，避免復用舊帳號名稱造成紀錄混淆
         if (await _db.SysUsers.AnyAsync(u => u.UserName == username))
@@ -211,13 +263,8 @@ public class SysLoginService
         await _cache.RemoveAsync(key);
     }
 
-    public async Task<bool> IsCaptchaEnabledAsync()
-    {
-        var cfg = await _db.SysConfigs.AsNoTracking()
-            .FirstOrDefaultAsync(c => c.ConfigKey == "sys.account.captchaEnabled");
-        if (cfg is null) return true;
-        return !string.Equals(cfg.ConfigValue, "false", StringComparison.OrdinalIgnoreCase);
-    }
+    /// <summary>目前租戶登入是否需要驗證碼（呼叫前要先決定租戶）。</summary>
+    public async Task<bool> IsCaptchaEnabledAsync() => (await _policyService.GetAsync()).CaptchaEnabled;
 
     private async Task ValidateCaptchaAsync(string? code, string? uuid)
     {

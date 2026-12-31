@@ -6,6 +6,7 @@ import { tansParams, blobValidate } from '@/utils/markke'
 import cache from '@/plugins/cache'
 import { saveAs } from 'file-saver'
 import useUserStore from '@/store/modules/user'
+import router from '@/router'
 
 // 是否顯示重新登入
 export let isRelogin = { show: false }
@@ -94,6 +95,15 @@ service.interceptors.response.use(res => {
       })
     }
       return Promise.reject('無效的會話，或者會話已過期，請重新登入。')
+    } else if (code === 461) {
+      // 登入原則要求先修改密碼（初始密碼或已過期），其他功能在改完之前都不能用
+      const userStore = useUserStore()
+      userStore.pwdChangeRequired = true
+      if (!router.currentRoute.value.path.startsWith('/user/profile')) {
+        ElMessage({ message: res.data.msg || '請先修改密碼', type: 'warning' })
+        router.push({ name: 'Profile', params: { activeTab: 'resetPwd' } })
+      }
+      return Promise.reject(new Error(msg))
     } else if (code === 500) {
       ElMessage({ message: msg, type: 'error' })
       return Promise.reject(new Error(msg))

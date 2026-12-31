@@ -110,8 +110,8 @@ public partial class SysTenantService
         if (!CodePattern().IsMatch(code)) throw new ServiceException("租戶代碼須為 2–32 個英文小寫、數字、底線或連字號，且以英數字開頭");
         if (name.Length is < 1 or > 100) throw new ServiceException("租戶名稱長度必須介於 1 和 100 個字元之間");
         if (adminName.Length is < 2 or > 20) throw new ServiceException("管理員帳號長度必須介於 2 和 20 個字元之間");
-        if (string.IsNullOrEmpty(req.AdminPassword) || req.AdminPassword.Length is < 5 or > 20)
-            throw new ServiceException("管理員密碼長度必須介於 5 和 20 個字元之間");
+        // 新租戶一開始使用預設的登入原則
+        if (LoginPolicy.Default.CheckPassword(req.AdminPassword) is { } pwdWhy) throw new ServiceException("管理員" + pwdWhy);
         var expire = ToUtc(req.ExpireTime);
         if (expire is not null && expire <= DateTime.UtcNow) throw new ServiceException("到期時間必須晚於現在");
         if (await _db.SysTenants.AnyAsync(t => t.TenantCode == code))
@@ -216,8 +216,6 @@ public partial class SysTenantService
     public async Task ResetUserPasswordAsync(long tenantId, string userName, string password)
     {
         EnsurePlatform();
-        if (string.IsNullOrEmpty(password) || password.Length is < 5 or > 20)
-            throw new ServiceException("密碼長度必須介於 5 和 20 個字元之間");
         if (!await _db.SysTenants.AnyAsync(t => t.TenantId == tenantId)) throw new ServiceException("租戶不存在");
 
         var user = await _db.SysUsers.IgnoreQueryFilters()
@@ -233,8 +231,10 @@ public partial class SysTenantService
         tc.Use(tenantId);
         var db = scope.ServiceProvider.GetRequiredService<MarkKeDbContext>();
         var target = await db.SysUsers.FirstAsync(u => u.UserId == user.UserId);
+        var policy = await scope.ServiceProvider.GetRequiredService<LoginPolicyService>().GetAsync();   // 用該租戶自己的密碼規則
+        LoginPolicyService.EnsurePasswordValid(policy, password);
         target.Password = SecurityUtils.HashPassword(password);
-        target.PwdUpdateDate = DateTime.UtcNow;
+        target.PwdUpdateDate = policy.ForceChangeInitialPassword ? null : DateTime.UtcNow;
         await db.SaveChangesAsync();
     }
 
@@ -276,6 +276,7 @@ public partial class SysTenantService
         await db.SysNotices.ExecuteDeleteAsync();
         await db.SysOperLogs.ExecuteDeleteAsync();
         await db.SysLogininfors.ExecuteDeleteAsync();
+        await db.SysLoginPolicies.ExecuteDeleteAsync();
         await db.SysTenants.Where(x => x.TenantId == tenantId).ExecuteDeleteAsync();
         await tx.CommitAsync();
 

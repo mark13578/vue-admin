@@ -52,12 +52,20 @@ router.beforeEach(async (to, from) => {
           }
         })
         // 重新導航到目標路由，確保動態路由已註冊
+        if (useUserStore().pwdChangeRequired && !to.path.startsWith('/user/profile')) {
+          return { name: 'Profile', params: { activeTab: 'resetPwd' }, replace: true }
+        }
         return { ...to, replace: true }
       } catch (err) {
         await useUserStore().logOut()
         ElMessage.error(err)
         return { path: '/' }
       }
+    }
+    // 登入原則要求先改密碼：改完之前只能待在個人中心
+    if (useUserStore().pwdChangeRequired && !to.path.startsWith('/user/profile')) {
+      NProgress.done()
+      return { name: 'Profile', params: { activeTab: 'resetPwd' } }
     }
     return true
   } else {

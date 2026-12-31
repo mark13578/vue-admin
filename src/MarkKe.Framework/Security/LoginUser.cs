@@ -16,6 +16,8 @@ public class LoginUser
     public string LoginLocation { get; set; } = string.Empty;
     public string Browser { get; set; } = string.Empty;
     public string Os { get; set; } = string.Empty;
+    /// <summary>登入原則要求先改密碼（初始密碼或已過期）：改完之前只能呼叫改密碼相關的 API。</summary>
+    public bool PwdChangeRequired { get; set; }
     public HashSet<string> Permissions { get; set; } = new();
     public SysUser User { get; set; } = new();
 }

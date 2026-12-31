@@ -1,6 +1,5 @@
 import router from '@/router'
 import cache from '@/plugins/cache'
-import { ElMessageBox, } from 'element-plus'
 import { login, logout, getInfo } from '@/api/login'
 import { getToken, setToken, removeToken } from '@/utils/auth'
 import { isHttp, isEmpty } from "@/utils/validate"
@@ -18,6 +17,7 @@ const useUserStore = defineStore(
       avatar: '',
       roles: [],
       permissions: [],
+      pwdChangeRequired: false, // 登入原則要求先改密碼（初始密碼或密碼過期）
       actingTenant: null // 平台管理員目前進入的租戶，沒有則為 null
     }),
     actions: {
@@ -32,8 +32,9 @@ const useUserStore = defineStore(
           login(username, password, code, uuid, tenantCode).then(res => {
             setToken(res.token)
             this.token = res.token
+            this.pwdChangeRequired = res.pwdChangeRequired === true
             useLockStore().unlockScreen()
-            resolve()
+            resolve(res)
           }).catch(error => {
             reject(error)
           })
@@ -59,19 +60,7 @@ const useUserStore = defineStore(
             this.name = user.userName
             this.nickName = user.nickName
             this.avatar = avatar
-            cache.session.set('pwrChrtype', res.pwdChrtype)
-            /* 初始密碼提示 */
-            if(res.isDefaultModifyPwd) {
-              ElMessageBox.confirm('您的密碼還是初始密碼，請修改密碼！',  '安全提示', {  confirmButtonText: '確定',  cancelButtonText: '取消',  type: 'warning' }).then(() => {
-                router.push({ name: 'Profile', params: { activeTab: 'resetPwd' } })
-              }).catch(() => {})
-            }
-            /* 過期密碼提示 */
-            if(!res.isDefaultModifyPwd && res.isPasswordExpired) {
-              ElMessageBox.confirm('您的密碼已過期，請儘快修改密碼！',  '安全提示', {  confirmButtonText: '確定',  cancelButtonText: '取消',  type: 'warning' }).then(() => {
-                router.push({ name: 'Profile', params: { activeTab: 'resetPwd' } })
-              }).catch(() => {})
-            }
+            this.pwdChangeRequired = res.pwdChangeRequired === true
             resolve(res)
           }).catch(error => {
             reject(error)
@@ -84,6 +73,7 @@ const useUserStore = defineStore(
           logout(this.token).then(() => {
             this.token = ''
             this.roles = []
+            this.pwdChangeRequired = false
             this.permissions = []
             removeToken()
             resolve()

@@ -17,6 +17,7 @@ public class MarkKeDbContext : DbContext
     public long CurrentTenantId => _tenant?.TenantId ?? TenantConstants.DefaultTenantId;
 
     public DbSet<SysTenant> SysTenants => Set<SysTenant>();
+    public DbSet<SysLoginPolicy> SysLoginPolicies => Set<SysLoginPolicy>();
     public DbSet<SysDept> SysDepts => Set<SysDept>();
     public DbSet<SysUser> SysUsers => Set<SysUser>();
     public DbSet<SysPost> SysPosts => Set<SysPost>();
@@ -40,7 +41,7 @@ public class MarkKeDbContext : DbContext
 
     /// <summary>有 tenant_id 欄位的資料表（既有資料庫升級時也依此清單補欄位）。</summary>
     public static readonly string[] TenantScopedTables =
-        ["sys_dept", "sys_user", "sys_post", "sys_role", "sys_notice", "sys_oper_log", "sys_logininfor"];
+        ["sys_dept", "sys_user", "sys_post", "sys_role", "sys_notice", "sys_oper_log", "sys_logininfor", "sys_login_policy"];
 
     public static string TenantIndexName(string table) => "ix_" + table + "_tenant_id";
 
@@ -130,6 +131,7 @@ public class MarkKeDbContext : DbContext
         modelBuilder.Entity<SysNotice>().HasQueryFilter(x => x.TenantId == CurrentTenantId);
         modelBuilder.Entity<SysOperLog>().HasQueryFilter(x => x.TenantId == CurrentTenantId);
         modelBuilder.Entity<SysLogininfor>().HasQueryFilter(x => x.TenantId == CurrentTenantId);
+        modelBuilder.Entity<SysLoginPolicy>().HasQueryFilter(x => x.TenantId == CurrentTenantId);
         foreach (var table in TenantScopedTables)
         {
             var type = modelBuilder.Model.GetEntityTypes().First(e => e.GetTableName() == table).ClrType;

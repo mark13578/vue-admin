@@ -30,6 +30,7 @@ public static class FrameworkServiceExtensions
         services.TryAddScoped<ITenantProvider, DbTenantProvider>();   // 延伸專案可先註冊自己的 ITenantProvider 取代
         services.AddScoped<TokenService>();
         services.AddScoped<PermissionService>();
+        services.AddScoped<LoginPolicyService>();
         services.AddScoped<SysLoginService>();
 
         services.AddAuthorization();
