@@ -50,7 +50,13 @@ public class WorkflowModule : IMarkKeExtension
                 Name = "簽核中心", Type = "M", Path = "workflow", Icon = "guide", Order = 9,
                 Children =
                 [
-                    Page("流程管理", "definition", "workflow/definition/index", "wf:definition:list", "tree", 1,
+                    Page("發起申請", "start", "workflow/start/index", "wf:start:list", "edit", 1),
+                    Page("我的待辦", "todo", "workflow/todo/index", "wf:todo:list", "list", 2),
+                    Page("我的已辦", "done", "workflow/done/index", "wf:done:list", "checkbox", 3),
+                    Page("我發起的", "mine", "workflow/mine/index", "wf:mine:list", "documentation", 4),
+                    Page("全部單據", "instance", "workflow/instance/index", "wf:instance:list", "monitor", 5,
+                        ("單據查詢", "wf:instance:query"), ("恢復暫停", "wf:instance:resume")),
+                    Page("流程管理", "definition", "workflow/definition/index", "wf:definition:list", "tree", 6,
                         ("流程儲存", "wf:definition:edit"), ("流程發布", "wf:definition:publish"), ("流程刪除", "wf:definition:remove")),
                 ]
             }

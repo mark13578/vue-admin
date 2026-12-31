@@ -552,6 +552,10 @@ public class WorkflowTests : IClassFixture<ApiFactory>, IDisposable
         Assert.Equal(5, detail.GetProperty("data").GetProperty("amount").GetInt32());
         Assert.Equal(approver, detail.GetProperty("tasks")[0].GetProperty("assigneeId").GetInt64());
 
+        // 可起單清單：只含已發布的流程
+        var startable = (await J(await admin.GetAsync("/wf/startable"))).GetProperty("data");
+        Assert.Contains(startable.EnumerateArray(), s => s.GetProperty("code").GetString() == code);
+
         // 匯出
         var exp = (await J(await admin.GetAsync($"/wf/definition/{id}/export"))).GetProperty("data");
         Assert.Equal("markke-workflow/1", exp.GetProperty("format").GetString());

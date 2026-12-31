@@ -8,3 +8,14 @@ export function delDefinition(id) { return request({ url: '/wf/definition/' + id
 export function validateGraph(graph) { return request({ url: '/wf/definition/validate', method: 'post', data: graph }) }
 export function exportDefinition(id) { return request({ url: `/wf/definition/${id}/export`, method: 'get' }) }
 export function previewApprovers(data) { return request({ url: '/wf/definition/preview-approvers', method: 'post', data }) }
+
+export function startable() { return request({ url: '/wf/startable', method: 'get' }) }
+export function startInstance(data) { return request({ url: '/wf/instance', method: 'post', data }) }
+export function actTask(id, data) { return request({ url: `/wf/task/${id}/act`, method: 'post', data }) }
+export function withdrawInstance(id, comment) { return request({ url: `/wf/instance/${id}/withdraw`, method: 'post', data: { comment } }) }
+export function resumeInstance(id, assignTo) { return request({ url: `/wf/instance/${id}/resume`, method: 'post', data: { assignTo } }) }
+export function listTodo(query) { return request({ url: '/wf/todo', method: 'get', params: query }) }
+export function listDone(query) { return request({ url: '/wf/done', method: 'get', params: query }) }
+export function listMine(query) { return request({ url: '/wf/instance/mine', method: 'get', params: query }) }
+export function listInstances(query) { return request({ url: '/wf/instance/list', method: 'get', params: query }) }
+export function getInstance(id) { return request({ url: '/wf/instance/' + id, method: 'get' }) }

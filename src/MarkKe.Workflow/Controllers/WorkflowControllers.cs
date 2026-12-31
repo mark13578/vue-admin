@@ -160,6 +160,14 @@ public class WfInstanceController : WorkflowControllerBase
     public class ResumeBody { public List<long>? AssignTo { get; set; } }
     public class CommentBody { public string? Comment { get; set; } }
 
+    /// <summary>可以起單的流程（每個代碼目前已發布的版本）。</summary>
+    [HttpGet("startable")]
+    public async Task<IActionResult> Startable()
+    {
+        var rows = await _db.Definitions.AsNoTracking().Where(d => d.Status == "1").OrderBy(d => d.Name).Select(d => new { d.Code, d.Name, d.Version, d.Remark }).ToListAsync();
+        return Ok(AjaxResult.Success("操作成功", rows));
+    }
+
     /// <summary>起單（任何登入者都可以對已發布的流程起單，起單人固定是自己）。</summary>
     [Log(Title = "簽核起單", BusinessType = BusinessType.Insert)]
     [HttpPost("instance")]

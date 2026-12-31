@@ -16,7 +16,7 @@
       <el-table-column label="狀態" width="110" align="center">
         <template #default="{ row }"><el-tag :type="row.status === '1' ? 'success' : row.status === '0' ? 'warning' : 'info'">{{ { '0': '草稿', '1': '已發布', '2': '已被取代' }[row.status] }}</el-tag></template>
       </el-table-column>
-      <el-table-column label="發布時間" prop="publishTime" width="170" />
+      <el-table-column label="發布時間" width="150"><template #default="{ row }">{{ fmt(row.publishTime) }}</template></el-table-column>
       <el-table-column label="備註" prop="remark" min-width="160" show-overflow-tooltip />
       <el-table-column label="操作" width="260" align="center">
         <template #default="{ row }">
@@ -84,6 +84,7 @@ import LineWizard from '../components/LineWizard.vue'
 import BpmnCanvas from '../components/BpmnCanvas.vue'
 import { emptyGraph, normalizeGraph, cleanGraph, linearSteps } from '../components/graphModel'
 import { loadOrg, searchUsers } from '../components/org'
+import { fmt } from '../components/wfText'
 import { listDefinition, getDefinition, saveDefinition, publishDefinition, delDefinition, validateGraph, exportDefinition, previewApprovers } from '@/api/workflow'
 
 const { proxy } = getCurrentInstance()
