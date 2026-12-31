@@ -31,7 +31,29 @@ public abstract class WorkflowControllerBase : ControllerBase
 public class WfDefinitionController : WorkflowControllerBase
 {
     private readonly WorkflowDbContext _db;
-    public WfDefinitionController(WorkflowDbContext db) => _db = db;
+    private readonly MarkKeDbContext _core;
+    private readonly ApproverResolver _resolver;
+    public WfDefinitionController(WorkflowDbContext db, MarkKeDbContext core, ApproverResolver resolver) { _db = db; _core = core; _resolver = resolver; }
+
+    public class PreviewRequest { public JsonElement Graph { get; set; } public long InitiatorId { get; set; } public Dictionary<string, object?>? Data { get; set; } }
+
+    /// <summary>試算：假設由某人起單，每個簽核節點會找到誰（設計流程時確認組織設定是否正確）。</summary>
+    [RequirePermission("wf:definition:list")]
+    [HttpPost("preview-approvers")]
+    public async Task<IActionResult> PreviewApprovers([FromBody] PreviewRequest req)
+    {
+        var graph = WfGraph.Parse(req.Graph.GetRawText());
+        var user = await _core.SysUsers.AsNoTracking().FirstOrDefaultAsync(u => u.UserId == req.InitiatorId && u.DelFlag == "0") ?? throw new ServiceException("請選擇起單人");
+        var inst = new WfInstance { InstanceId = 0, InitiatorId = user.UserId, InitiatorDeptId = user.DeptId, DataJson = JsonSerializer.Serialize(req.Data ?? new(), new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) };
+        var result = new List<object>();
+        foreach (var node in graph.Nodes.Where(n => n.Type == WfNodeTypes.Approval))
+        {
+            var r = await _resolver.ResolveAsync(node, inst);
+            var names = await _core.SysUsers.AsNoTracking().Where(u => r.Users.Contains(u.UserId)).Select(u => new { u.UserId, u.NickName }).ToListAsync();
+            result.Add(new { nodeId = node.Id, name = node.Name, users = names, problem = r.NoneExist ? r.Problem : null, skipped = r.OnlyInitiator });
+        }
+        return Ok(AjaxResult.Success("操作成功", result));
+    }
 
     public class SaveRequest { public long? DefinitionId { get; set; } public string Code { get; set; } = ""; public string Name { get; set; } = ""; public string? Remark { get; set; } public JsonElement Graph { get; set; } }
 

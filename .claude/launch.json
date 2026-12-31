@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "backend", "runtimeExecutable": "dotnet", "runtimeArgs": ["run", "--project", "src/MarkKe.Admin", "--urls", "http://localhost:5297"], "port": 5297 },
+    { "name": "ui", "runtimeExecutable": "npm", "runtimeArgs": ["--prefix", "ui", "run", "dev", "--", "--port", "8090"], "port": 8090 }
+  ]
+}

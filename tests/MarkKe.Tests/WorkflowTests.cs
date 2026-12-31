@@ -562,6 +562,31 @@ public class WorkflowTests : IClassFixture<ApiFactory>, IDisposable
         Assert.Equal(401, (await J(await c.App.CreateClient().GetAsync("/wf/definition/list"))).GetProperty("code").GetInt32());
     }
 
+    [Fact]
+    public async Task Preview_approvers_shows_who_each_step_would_reach_and_keeps_layout_coordinates()
+    {
+        var c = NewCtx();
+        var admin = await c.App.CreateAdminClientAsync2();
+        var leader = await NewUser(c, "預覽主管", 103);
+        var dept = await NewDept(c, "預覽部", 100, leader);
+        var init = await NewUser(c, "預覽起單", dept);
+        var lonely = await NewDept(c, "預覽孤島", 100);
+        await SetLeader(c, 100, null);
+        var init2 = await NewUser(c, "孤島成員", lonely);
+        var graph = new { nodes = new object[] { new { id = "s", type = "start", x = 10, y = 20 }, new { id = "a", type = "approval", name = "主管", mode = "all", approvers = new[] { new { type = "deptLeader", level = 1 } } }, new { id = "e", type = "end" } },
+                          edges = new object[] { new { from = "s", to = "a" }, new { from = "a", to = "e" } } };
+
+        var ok = (await J(await admin.PostAsJsonAsync("/wf/definition/preview-approvers", new { graph, initiatorId = init }))).GetProperty("data");
+        Assert.Equal(leader, ok[0].GetProperty("users")[0].GetProperty("userId").GetInt64());
+        var bad = (await J(await admin.PostAsJsonAsync("/wf/definition/preview-approvers", new { graph, initiatorId = init2 }))).GetProperty("data");
+        Assert.False(string.IsNullOrEmpty(bad[0].GetProperty("problem").GetString()));
+
+        var code = "lay" + Interlocked.Increment(ref _seq);
+        var id = (await J(await admin.PostAsJsonAsync("/wf/definition", new { code, name = "座標", graph }))).GetProperty("data").GetProperty("definitionId").GetInt64();
+        var back = (await J(await admin.GetAsync("/wf/definition/" + id))).GetProperty("data").GetProperty("graph").GetProperty("nodes")[0];
+        Assert.Equal(10, back.GetProperty("x").GetInt32());
+    }
+
     private static async Task<JsonElement> J(HttpResponseMessage r) => await r.Content.ReadFromJsonAsync<JsonElement>();
 }
 

@@ -40,7 +40,29 @@ public class WorkflowModule : IMarkKeExtension
     }
 
     public async Task InitializeAsync(IServiceProvider services, CancellationToken ct)
-        => await ExtensionTables.EnsureCreatedAsync(services.GetRequiredService<WorkflowDbContext>(), ct);
+    {
+        await ExtensionTables.EnsureCreatedAsync(services.GetRequiredService<WorkflowDbContext>(), ct);
+
+        await ExtensionMenus.EnsureAsync(services.GetRequiredService<MarkKeDbContext>(), parentMenuId: 0,
+        [
+            new ExtensionMenu
+            {
+                Name = "簽核中心", Type = "M", Path = "workflow", Icon = "guide", Order = 9,
+                Children =
+                [
+                    Page("流程管理", "definition", "workflow/definition/index", "wf:definition:list", "tree", 1,
+                        ("流程儲存", "wf:definition:edit"), ("流程發布", "wf:definition:publish"), ("流程刪除", "wf:definition:remove")),
+                ]
+            }
+        ], ct);
+    }
+
+    private static ExtensionMenu Page(string name, string path, string component, string perms, string icon, int order, params (string Name, string Perms)[] buttons)
+        => new()
+        {
+            Name = name, Type = "C", Path = path, Component = component, Perms = perms, Icon = icon, Order = order,
+            Children = buttons.Select((b, i) => new ExtensionMenu { Name = b.Name, Type = "F", Perms = b.Perms, Order = i + 1 }).ToList()
+        };
 }
 
 public class WorkflowTenantCleaner : ITenantDataCleaner

@@ -73,6 +73,9 @@ public sealed class WfNode
     public string Id { get; set; } = "";
     public string Type { get; set; } = WfNodeTypes.Approval;
     public string Name { get; set; } = "";
+    /// <summary>設計器畫布上的位置（只給畫面用，引擎不看）。</summary>
+    public double? X { get; set; }
+    public double? Y { get; set; }
 
     // ---- 以下只對簽核節點有意義 ----
     public List<ApproverSpec> Approvers { get; set; } = new();
