@@ -37,6 +37,16 @@ public class WfDefinitionController : WorkflowControllerBase
 
     public class PreviewRequest { public JsonElement Graph { get; set; } public long InitiatorId { get; set; } public Dictionary<string, object?>? Data { get; set; } }
 
+    /// <summary>一鍵建立簽核的預設通知範本與規則（站內信）。已存在的不動，可重複執行。</summary>
+    [RequirePermission("wf:definition:edit")]
+    [Log(Title = "簽核預設通知", BusinessType = BusinessType.Insert)]
+    [HttpPost("default-notifications")]
+    public async Task<IActionResult> DefaultNotifications([FromServices] MarkKe.Notify.NotifyDbContext notify)
+    {
+        var r = await MarkKe.Workflow.DefaultNotifications.EnsureAsync(notify, HttpContext.RequestAborted);
+        return Ok(AjaxResult.Success("操作成功", r));
+    }
+
     /// <summary>試算：假設由某人起單，每個簽核節點會找到誰（設計流程時確認組織設定是否正確）。</summary>
     [RequirePermission("wf:definition:list")]
     [HttpPost("preview-approvers")]

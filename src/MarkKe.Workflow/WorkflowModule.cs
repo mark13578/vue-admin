@@ -30,10 +30,10 @@ public class WorkflowModule : IMarkKeExtension
         static string[] P(string extra) => (common + "," + extra).Split(',', StringSplitOptions.RemoveEmptyEntries);
         services.AddNotifyEvent("wf.started", "簽核：起單", P(""));
         services.AddNotifyEvent("wf.task", "簽核：新的待辦", P("taskId,node,assigneeId,assignee,dueTime,reason"));
-        services.AddNotifyEvent("wf.vote", "簽核：會簽表態", P("node,voterId,action,comment"));
-        services.AddNotifyEvent("wf.returned", "簽核：退回", P("node,comment,returnTo,operatorId"));
-        services.AddNotifyEvent("wf.transferred", "簽核：轉交", P("taskId,node,assigneeId,assignee,fromUserId,comment,dueTime"));
-        services.AddNotifyEvent("wf.addsign", "簽核：加簽", P("taskId,node,assigneeId,assignee,fromUserId,comment,dueTime"));
+        services.AddNotifyEvent("wf.vote", "簽核：會簽表態", P("node,voterId,voter,action,comment"));
+        services.AddNotifyEvent("wf.returned", "簽核：退回", P("node,comment,returnTo,operatorId,operator"));
+        services.AddNotifyEvent("wf.transferred", "簽核：轉交", P("taskId,node,assigneeId,assignee,fromUserId,fromUser,comment,dueTime"));
+        services.AddNotifyEvent("wf.addsign", "簽核：加簽", P("taskId,node,assigneeId,assignee,fromUserId,fromUser,comment,dueTime"));
         services.AddNotifyEvent("wf.overdue", "簽核：待辦逾時", P("taskId,node,assigneeId,assignee,dueTime"));
         services.AddNotifyEvent("wf.paused", "簽核：流程暫停（找不到簽核人）", P("node,reason"));
         services.AddNotifyEvent("wf.finished", "簽核：結案", P("result,resultText"));

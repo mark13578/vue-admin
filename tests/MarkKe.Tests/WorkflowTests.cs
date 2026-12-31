@@ -44,12 +44,12 @@ public class WorkflowTests : IClassFixture<ApiFactory>, IDisposable
         public RecListener Listener = new();
     }
 
-    private Ctx NewCtx()
+    private Ctx NewCtx(bool fakeNotifier = true)
     {
         var c = new Ctx();
         c.App = _f.WithWebHostBuilder(b => b.ConfigureServices(s =>
         {
-            s.AddScoped<INotifier>(_ => c.Notes);
+            if (fakeNotifier) s.AddScoped<INotifier>(_ => c.Notes);
             s.AddSingleton<IWorkflowListener>(c.Listener);
         }));
         _hosts.Add(c.App);
@@ -589,6 +589,36 @@ public class WorkflowTests : IClassFixture<ApiFactory>, IDisposable
         var id = (await J(await admin.PostAsJsonAsync("/wf/definition", new { code, name = "座標", graph }))).GetProperty("data").GetProperty("definitionId").GetInt64();
         var back = (await J(await admin.GetAsync("/wf/definition/" + id))).GetProperty("data").GetProperty("graph").GetProperty("nodes")[0];
         Assert.Equal(10, back.GetProperty("x").GetInt32());
+    }
+
+    [Fact]
+    public async Task Default_notifications_are_created_once_and_deliver_in_app_messages()
+    {
+        var c = NewCtx(fakeNotifier: false);
+        var admin = await c.App.CreateAdminClientAsync2();
+
+        var first = (await J(await admin.PostAsync("/wf/definition/default-notifications", null))).GetProperty("data");
+        Assert.Equal(8, first.GetProperty("templatesAdded").GetInt32());
+        Assert.Equal(8, first.GetProperty("rulesAdded").GetInt32());
+        var again = (await J(await admin.PostAsync("/wf/definition/default-notifications", null))).GetProperty("data");
+        Assert.Equal(0, again.GetProperty("templatesAdded").GetInt32());
+        Assert.Equal(0, again.GetProperty("rulesAdded").GetInt32());
+        Assert.Equal(8, again.GetProperty("skipped").GetInt32());
+
+        var approver = await NewUser(c, "預設通知簽核", 103); var init = await NewUser(c, "預設通知起單", 105);
+        var code = await Publish(c, Chain(Ap("a", "all", U(approver))));
+        var inst = await Start(c, code, init, title: "預設通知單");
+
+        async Task<List<NotifyInbox>> Inbox(long user) => await InScope(c, sp => sp.GetRequiredService<NotifyDbContext>().Inbox.AsNoTracking().Where(m => m.UserId == user).ToListAsync());
+        var todo = Assert.Single(await Inbox(approver));
+        Assert.Equal("待辦：預設通知單", todo.Title);
+        Assert.Equal($"/workflow/todo?instanceId={inst.InstanceId}", todo.Link);
+        Assert.Empty(await Inbox(init));                                          // 起單通知預設停用
+
+        await Approve(c, inst.InstanceId, approver);
+        var done = Assert.Single(await Inbox(init));
+        Assert.Contains("預設通知單", done.Title);
+        Assert.Contains("核准", done.Title);
     }
 
     private static async Task<JsonElement> J(HttpResponseMessage r) => await r.Content.ReadFromJsonAsync<JsonElement>();

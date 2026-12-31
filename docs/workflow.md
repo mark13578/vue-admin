@@ -104,15 +104,17 @@
 
 ## 通知事件
 
-在「通知中心 → 通知規則」可選的事件；規則決定要不要發、用哪個範本與通道、發給誰（「參數指定使用者」可用下列 `…Id` 參數）。**預設沒有規則，所以預設不發通知**（`wf.paused` 例外，見上）。
+在「通知中心 → 通知規則」可選的事件；規則決定要不要發、用哪個範本與通道、發給誰（「參數指定使用者」可用下列 `…Id` 參數）。
+
+**一鍵建立預設通知**：「流程管理」頁的「建立預設通知」會建立 8 個範本與規則（站內信）並啟用站內信通道：待辦通知簽核人；被退回、結案通知起單人；轉交、加簽通知對方；逾時同時通知簽核人與起單人；「起單」與「會簽表態」建立但預設停用。已存在的範本與規則不會改動；某個事件已有你自己的規則時會略過，不會重複通知；可重複執行。之後到通知中心可改通道（Email、LINE、微信）與對象。沒有執行這個動作、也沒有自己的規則時，不會發通知（`wf.paused` 例外，見上）。通知裡的連結會開啟該單據（`/workflow/todo?instanceId=單號`）。
 
 | 事件 | 時機 | 主要參數 |
 |---|---|---|
 | `wf.started` | 起單 | `initiatorId` |
 | `wf.task` | 新的待辦（含加簽完成後原簽核人恢復） | `assigneeId`、`node`、`dueTime` |
-| `wf.vote` | 會簽表態（同一關多人時，每人處理都通知） | `voterId`、`action`、`comment`、`initiatorId` |
+| `wf.vote` | 會簽表態（同一關多人時，每人處理都通知） | `voterId`、`voter`、`action`、`comment`、`initiatorId` |
 | `wf.returned` | 退回 | `returnTo`（previous／initiator）、`comment`、`initiatorId` |
-| `wf.transferred` | 轉交 | `assigneeId`（新對象）、`fromUserId` |
+| `wf.transferred` | 轉交 | `assigneeId`（新對象）、`fromUserId`、`fromUser` |
 | `wf.addsign` | 加簽 | `assigneeId`、`fromUserId` |
 | `wf.overdue` | 待辦逾時（每個待辦只通知一次；每 5 分鐘檢查） | `assigneeId`、`initiatorId` |
 | `wf.paused` | 流程暫停 | `reason`、`node` |

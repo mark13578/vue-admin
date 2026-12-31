@@ -6,6 +6,7 @@
     </el-form>
     <el-row :gutter="10" class="mb8">
       <el-col :span="1.5"><el-button type="primary" plain icon="Plus" v-hasPermi="['wf:definition:edit']" @click="create">新增流程</el-button></el-col>
+      <el-col :span="1.5"><el-button plain icon="Bell" v-hasPermi="['wf:definition:edit']" @click="setupNotify">建立預設通知</el-button></el-col>
       <el-col :span="1.5"><el-button plain icon="Upload" v-hasPermi="['wf:definition:edit']" @click="pickFile">匯入</el-button><input ref="fileRef" type="file" accept=".json" hidden @change="onFile" /></el-col>
     </el-row>
 
@@ -85,7 +86,7 @@ import BpmnCanvas from '../components/BpmnCanvas.vue'
 import { emptyGraph, normalizeGraph, cleanGraph, linearSteps } from '../components/graphModel'
 import { loadOrg, searchUsers } from '../components/org'
 import { fmt } from '../components/wfText'
-import { listDefinition, getDefinition, saveDefinition, publishDefinition, delDefinition, validateGraph, exportDefinition, previewApprovers } from '@/api/workflow'
+import { listDefinition, getDefinition, saveDefinition, publishDefinition, delDefinition, createDefaultNotifications, validateGraph, exportDefinition, previewApprovers } from '@/api/workflow'
 
 const { proxy } = getCurrentInstance()
 const rows = ref([]); const total = ref(0); const loading = ref(false)
@@ -160,6 +161,12 @@ function download(row) {
     const blob = new Blob([JSON.stringify(r.data, null, 2)], { type: 'application/json' })
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${row.code}.workflow.json`; a.click(); URL.revokeObjectURL(a.href)
   })
+}
+function setupNotify() {
+  proxy.$modal.confirm('建立簽核的預設通知（站內信，會一併啟用站內信通道）：待辦、被退回、轉交、加簽、逾時、結案會通知對應的人。已存在的範本與規則不會改動，可重複執行；建立後可到「通知中心」調整通道（Email、LINE、微信）與對象。').then(() => createDefaultNotifications()).then(r => {
+    const d = r.data
+    proxy.$modal.msgSuccess(d.templatesAdded + d.rulesAdded === 0 && !d.inAppEnabled ? '都已經建立過了，沒有變更' : `已新增 ${d.templatesAdded} 個範本、${d.rulesAdded} 條規則` + (d.skipped ? `（${d.skipped} 個事件已有規則，略過）` : ''))
+  }).catch(() => {})
 }
 function pickFile() { fileRef.value.click() }
 function onFile(e) {

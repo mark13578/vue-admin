@@ -19,3 +19,4 @@ export function listDone(query) { return request({ url: '/wf/done', method: 'get
 export function listMine(query) { return request({ url: '/wf/instance/mine', method: 'get', params: query }) }
 export function listInstances(query) { return request({ url: '/wf/instance/list', method: 'get', params: query }) }
 export function getInstance(id) { return request({ url: '/wf/instance/' + id, method: 'get' }) }
+export function createDefaultNotifications() { return request({ url: '/wf/definition/default-notifications', method: 'post' }) }

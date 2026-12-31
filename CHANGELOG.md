@@ -27,6 +27,10 @@
 - 通知事件 `wf.started`、`wf.task`、`wf.vote`、`wf.returned`、`wf.transferred`、`wf.addsign`、`wf.overdue`、`wf.paused`、`wf.finished`，在「通知規則」由使用者設定誰、用哪個通道收到。
 - 說明見 [docs/workflow.md](docs/workflow.md)。
 
+### 簽核預設通知
+- 「流程管理」新增「建立預設通知」：一鍵建立 8 個站內信範本與規則並啟用站內信通道，可重複執行、不覆蓋既有設定。
+- 修正通知連結（原指向不存在的頁面），現在開啟該單據；通知參數新增 `fromUser`、`voter`、`operator`（姓名）。
+
 ### 簽核使用者頁面
 - 簽核中心新增：發起申請、我的待辦、我的已辦、我發起的、全部單據；單據明細（簽核紀錄時間軸、待辦明細）內可同意、否決、退回、轉交、加簽、重新送出、撤回，管理員可恢復暫停的單據。
 - 新增 API `GET /wf/startable`（可起單的流程）。

@@ -498,7 +498,7 @@ public class WorkflowEngine : IWorkflowService
         {
             ["instanceId"] = inst.InstanceId.ToString(), ["title"] = inst.Title, ["definition"] = inst.DefinitionName, ["businessKey"] = inst.BusinessKey ?? "",
             ["initiatorId"] = inst.InitiatorId.ToString(), ["initiator"] = names.GetValueOrDefault(inst.InitiatorId, ""),
-            ["link"] = $"/workflow/instance/{inst.InstanceId}"
+            ["link"] = $"/workflow/todo?instanceId={inst.InstanceId}"
         };
         if (task is not null)
         {
@@ -506,6 +506,10 @@ public class WorkflowEngine : IWorkflowService
             p["dueTime"] = task.DueTime?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "";
         }
         if (extra is not null) foreach (var kv in extra) p[kv.Key] = kv.Value;
+        // 額外參數裡的人員編號順便附上姓名：fromUserId→fromUser、voterId→voter、operatorId→operator
+        foreach (var (idKey, nameKey) in new[] { ("fromUserId", "fromUser"), ("voterId", "voter"), ("operatorId", "operator") })
+            if (p.TryGetValue(idKey, out var raw) && long.TryParse(raw, out var uid))
+                p[nameKey] = await _core.SysUsers.AsNoTracking().Where(u => u.UserId == uid).Select(u => u.NickName).FirstOrDefaultAsync(ct) ?? "";
         try { return await notifier.PublishAsync(code, p, recipients, ct); }
         catch (Exception ex) { _log.LogError(ex, "簽核通知失敗（事件 {Code}，單據 {Id}）", code, inst.InstanceId); return null; }
     }

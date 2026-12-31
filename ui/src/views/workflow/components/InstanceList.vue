@@ -36,7 +36,8 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 import InstanceDetail from './InstanceDetail.vue'
 import { INSTANCE_STATUS, TASK_STATUS, ACTION_TEXT, KIND_TEXT, statusTag, fmt } from './wfText'
 import { listTodo, listDone, listMine, listInstances } from '@/api/workflow'
@@ -49,4 +50,8 @@ const api = computed(() => ({ todo: listTodo, done: listDone, mine: listMine, al
 function getList() { loading.value = true; api.value({ ...query, status: query.status || undefined, keyword: query.keyword || undefined }).then(r => { rows.value = r.rows; total.value = r.total }).finally(() => loading.value = false) }
 function view(row) { detail.value.show(row.instanceId) }
 getList()
+
+// 通知的連結帶 ?instanceId=，進來就直接開啟該張單
+const route = useRoute()
+onMounted(() => { const id = route.query.instanceId; if (id) detail.value?.show(Number(id)) })
 </script>
