@@ -140,7 +140,7 @@ public class DynamicStore
                 var dt = Convert.ToDateTime(Values.Coerce(new FieldDef { Label = f.Label, Type = FieldTypes.DateTime }, raw));
                 return endOfDay && raw.Trim().Length <= 10 ? dt.Date.AddDays(1).AddSeconds(-1) : dt;
             }
-            if (f.Type == FieldTypes.Int || f.Type == FieldTypes.Decimal || f.Type == FieldTypes.Bool) return Values.Coerce(new FieldDef { Label = f.Label, Type = f.Type, Scale = Math.Max(f.Scale, 8) }, raw)!;
+            if (f.Type is FieldTypes.Int or FieldTypes.User or FieldTypes.Dept || f.Type == FieldTypes.Decimal || f.Type == FieldTypes.Bool) return Values.Coerce(new FieldDef { Label = f.Label, Type = f.Type, Scale = Math.Max(f.Scale, 8) }, raw)!;
         }
         catch (ServiceException) { throw new ServiceException($"搜尋條件「{f.Label}」格式不正確"); }
         return raw.Trim();

@@ -14,8 +14,9 @@ public partial class DynamicService
     private readonly DynamicDbContext _db;
     private readonly DynamicStore _store;
     private readonly IServiceProvider _sp;
+    private readonly MarkKe.Data.MarkKeDbContext _core;
 
-    public DynamicService(DynamicDbContext db, DynamicStore store, IServiceProvider sp) { _db = db; _store = store; _sp = sp; }
+    public DynamicService(DynamicDbContext db, DynamicStore store, IServiceProvider sp, MarkKe.Data.MarkKeDbContext core) { _db = db; _store = store; _sp = sp; _core = core; }
 
     public long TenantId => _db.CurrentTenantId;
     public string TableOf(string code) => FormDef.TableName(TenantId, code);
@@ -34,7 +35,9 @@ public partial class DynamicService
     {
         var p = await GetAsync(code, ct);
         if (p.Def.Kind == FormKinds.Tree) q.All = true;
-        return await _store.ListAsync(p.Def, p.Table, q, ct);
+        var res = await _store.ListAsync(p.Def, p.Table, q, ct);
+        await LabelAsync(p.Def, res.Rows, ct);
+        return res;
     }
 
     /// <summary>取得一筆；主表會一併帶出明細（<c>details</c>）。</summary>
@@ -42,10 +45,11 @@ public partial class DynamicService
     {
         var p = await GetAsync(code, ct);
         var row = await _store.GetAsync(p.Def, p.Table, id, ct) ?? throw new ServiceException("資料不存在");
+        await LabelAsync(p.Def, [row], ct);
         if (p.Def.Kind == FormKinds.Master)
         {
             var details = new Dictionary<string, object?>();
-            foreach (var d in await DetailFormsAsync(code, ct)) details[d.Def.Code] = await _store.ByMasterAsync(d.Def, d.Table, id, ct);
+            foreach (var d in await DetailFormsAsync(code, ct)) { var lines = await _store.ByMasterAsync(d.Def, d.Table, id, ct); await LabelAsync(d.Def, lines, ct); details[d.Def.Code] = lines; }
             row["details"] = details;
         }
         return row;
@@ -111,6 +115,8 @@ public partial class DynamicService
         foreach (var f in p.Def.Fields.Where(f => f.Unique))
             if (values.TryGetValue(f.Name, out var uv) && uv is not null && await _store.ExistsAsync(p.Table, f.Name, uv, id, ct)) throw new ServiceException($"「{f.Label}」已經有相同的資料");
 
+        await CheckRefsAsync(p.Def, values, ct);
+        foreach (var d in detailForms) if (details.TryGetValue(d.Def.Code, out var lines)) foreach (var dr in lines) await CheckRefsAsync(d.Def, dr, ct);
         var now = DateTime.UtcNow; var by = user?.User.UserName;
         if (p.Def.Kind == FormKinds.Tree) values[SystemColumns.ParentId] = parentId;
         if (old is null) { values[SystemColumns.CreateBy] = by; values[SystemColumns.CreateTime] = now; }

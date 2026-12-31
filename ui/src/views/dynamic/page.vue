@@ -12,6 +12,7 @@
           </template>
           <el-select v-else-if="f.type === 'select'" v-model="query[f.name]" clearable placeholder="全部" style="width: 150px"><el-option v-for="o in f.options" :key="o.value" :label="o.label" :value="o.value" /></el-select>
           <el-select v-else-if="f.type === 'bool'" v-model="query[f.name]" clearable placeholder="全部" style="width: 110px"><el-option label="是" value="true" /><el-option label="否" value="false" /></el-select>
+          <div v-else-if="['dict', 'user', 'dept'].includes(f.type)" style="width: 180px"><ref-input v-model="query[f.name]" :field="{ ...f, readOnly: false }" /></div>
           <el-input v-else v-model="query[f.name]" clearable style="width: 180px" @keyup.enter="getList" />
         </el-form-item>
         <el-form-item><el-button type="primary" icon="Search" @click="search">搜尋</el-button><el-button icon="Refresh" @click="reset">重置</el-button></el-form-item>
@@ -27,7 +28,7 @@
       <el-table v-loading="loading" :data="tableData" row-key="id" :tree-props="{ children: 'children' }" default-expand-all @selection-change="s => selected = s.map(r => r.id)" @sort-change="onSort">
         <el-table-column v-if="!isTree" type="selection" width="50" />
         <el-table-column v-for="f in listFields" :key="f.name" :label="f.label" :prop="f.name" :min-width="f.width || 120" :sortable="f.sortable ? 'custom' : false" show-overflow-tooltip>
-          <template #default="{ row }">{{ show(f, row[f.name]) }}</template>
+          <template #default="{ row }">{{ show(f, row[f.name], row) }}</template>
         </el-table-column>
         <el-table-column v-if="def.workflowCode" label="簽核狀態" width="110"><template #default="{ row }"><el-tag v-if="row.wf_status" :type="wfTag(row.wf_status)">{{ WF[row.wf_status] || row.wf_status }}</el-tag><span v-else style="color: #c0c4cc">未送簽</span></template></el-table-column>
         <el-table-column label="建立時間" width="150"><template #default="{ row }">{{ fmt(row.create_time) }}</template></el-table-column>
@@ -55,6 +56,7 @@
             <el-date-picker v-else-if="f.type === 'date'" v-model="form[f.name]" type="date" value-format="YYYY-MM-DD" :disabled="f.readOnly" />
             <el-date-picker v-else-if="f.type === 'datetime'" v-model="form[f.name]" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" :disabled="f.readOnly" />
             <el-switch v-else-if="f.type === 'bool'" v-model="form[f.name]" :disabled="f.readOnly" />
+            <ref-input v-else-if="['dict', 'user', 'dept'].includes(f.type)" v-model="form[f.name]" :field="f" :label="form[f.name + '__label']" />
             <el-select v-else-if="f.type === 'select'" v-model="form[f.name]" clearable :disabled="f.readOnly" style="width: 240px"><el-option v-for="o in f.options" :key="o.value" :label="o.label" :value="o.value" /></el-select>
           </el-form-item>
 
@@ -68,6 +70,7 @@
                   <el-date-picker v-else-if="f.type === 'date'" v-model="row[f.name]" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
                   <el-date-picker v-else-if="f.type === 'datetime'" v-model="row[f.name]" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" style="width: 100%" />
                   <el-switch v-else-if="f.type === 'bool'" v-model="row[f.name]" />
+                  <ref-input v-else-if="['dict', 'user', 'dept'].includes(f.type)" v-model="row[f.name]" :field="f" :label="row[f.name + '__label']" />
                   <el-select v-else-if="f.type === 'select'" v-model="row[f.name]" clearable style="width: 100%"><el-option v-for="o in f.options" :key="o.value" :label="o.label" :value="o.value" /></el-select>
                 </template>
               </el-table-column>
@@ -86,6 +89,7 @@
 import { ref, reactive, computed, watch, getCurrentInstance } from 'vue'
 import { useRoute } from 'vue-router'
 import { dyn } from '@/api/dynamic'
+import RefInput from './RefInput.vue'
 
 const { proxy } = getCurrentInstance()
 const route = useRoute()
@@ -114,9 +118,10 @@ const locked = row => !!def.value.workflowCode && !!row.wf_status && !['rejected
 
 const rules = computed(() => Object.fromEntries(formFields.value.filter(f => f.required && !f.readOnly).map(f => [f.name, [{ required: true, message: f.label + '必填', trigger: ['blur', 'change'] }]])))
 
-function show(f, v) {
+function show(f, v, row) {
   if (v === null || v === undefined || v === '') return ''
   if (f.type === 'bool') return v ? '是' : '否'
+  if (['dict', 'user', 'dept'].includes(f.type)) return row?.[f.name + '__label'] ?? v
   if (f.type === 'select') return f.options.find(o => o.value === v)?.label ?? v
   return v
 }
@@ -163,9 +168,9 @@ function openAdd(parentId) {
 async function openEdit(row) {
   const r = (await api.value.get(row.id)).data
   const f = { id: r.id, details: {} }
-  for (const x of formFields.value) f[x.name] = r[x.name] ?? undefined
+  for (const x of formFields.value) { f[x.name] = r[x.name] ?? undefined; if (r[x.name + '__label']) f[x.name + '__label'] = r[x.name + '__label'] }
   if (isTree.value) f.parentId = r.parent_id || 0
-  for (const d of meta.value.details) f.details[d.code] = (r.details?.[d.code] || []).map(line => Object.fromEntries(d.fields.filter(x => x.inForm && !x.readOnly).map(x => [x.name, line[x.name] ?? undefined])))
+  for (const d of meta.value.details) f.details[d.code] = (r.details?.[d.code] || []).map(line => Object.fromEntries(d.fields.filter(x => x.inForm && !x.readOnly).flatMap(x => [[x.name, line[x.name] ?? undefined], [x.name + '__label', line[x.name + '__label']]])))
   form.value = f; open.value = true
 }
 async function save() {

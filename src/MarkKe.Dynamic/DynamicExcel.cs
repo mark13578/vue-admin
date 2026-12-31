@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
@@ -26,11 +27,12 @@ public partial class DynamicService
         var p = await GetAsync(code, ct); CheckExcel(p.Def);
         q.All = false; q.PageNum = 1; q.PageSize = MaxExportRows;
         var (rows, _) = await _store.ListAsync(p.Def, p.Table, q, ct);
+        await LabelAsync(p.Def, rows, ct);
         var fields = ExcelFields(p.Def);
         var data = rows.Select(r =>
         {
             var d = new Dictionary<string, object?>();
-            foreach (var f in fields) d[f.Label] = ToCell(f, r.GetValueOrDefault(f.Name));
+            foreach (var f in fields) d[f.Label] = IsRef(f) ? r.GetValueOrDefault(f.Name + LabelSuffix) : ToCell(f, r.GetValueOrDefault(f.Name));
             if (!string.IsNullOrWhiteSpace(p.Def.WorkflowCode)) d["簽核狀態"] = r.GetValueOrDefault(SystemColumns.WfStatus);
             return d;
         }).ToList();
@@ -104,6 +106,7 @@ public partial class DynamicService
             if (body.Count == 0) continue;                                   // 空白列
             try
             {
+                await ResolveRefsAsync(fields, body, ct);
                 long? id = null;
                 if (uniq is not null && body.TryGetValue(uniq.Name, out var key) && key is not null)
                     id = await _store.FindIdAsync(p.Table, uniq.Name, Values.Coerce(uniq, key), ct);
@@ -114,6 +117,28 @@ public partial class DynamicService
             catch (ServiceException e) { errors.Add($"第 {line} 列：{e.Message}"); }
         }
         return new(added, updated, errors);
+    }
+
+    /// <summary>Excel 填的是人看得懂的文字：字典標籤、使用者帳號（或暱稱）、部門名稱，轉成存的值。</summary>
+    private async Task ResolveRefsAsync(List<FieldDef> fields, Dictionary<string, object?> body, CancellationToken ct)
+    {
+        foreach (var f in fields.Where(IsRef))
+        {
+            if (!body.TryGetValue(f.Name, out var cell) || cell is null) continue;
+            var text = Convert.ToString(cell, CultureInfo.InvariantCulture)!.Trim();
+            if (f.Type == FieldTypes.Dict)
+                body[f.Name] = (await _core.SysDictData.AsNoTracking().Where(d => d.DictType == f.DictType && (d.DictLabel == text || d.DictValue == text)).Select(d => d.DictValue).FirstOrDefaultAsync(ct)) ?? throw new ServiceException($"「{f.Label}」找不到「{text}」");
+            else if (f.Type == FieldTypes.User)
+            {
+                var ids = await _core.SysUsers.AsNoTracking().Where(u => u.DelFlag == "0" && (u.UserName == text || u.NickName == text)).Select(u => u.UserId).Take(2).ToListAsync(ct);
+                body[f.Name] = ids.Count == 1 ? ids[0] : throw new ServiceException(ids.Count == 0 ? $"「{f.Label}」找不到使用者「{text}」" : $"「{f.Label}」有多位使用者叫「{text}」，請改填帳號");
+            }
+            else
+            {
+                var ids = await _core.SysDepts.AsNoTracking().Where(d => d.DelFlag == "0" && d.DeptName == text).Select(d => d.DeptId).Take(2).ToListAsync(ct);
+                body[f.Name] = ids.Count == 1 ? ids[0] : throw new ServiceException(ids.Count == 0 ? $"「{f.Label}」找不到部門「{text}」" : $"「{f.Label}」有多個部門叫「{text}」");
+            }
+        }
     }
 
     private static object? FromCell(FieldDef f, object cell)
@@ -128,6 +153,7 @@ public partial class DynamicService
             case "select":
                 var text = Convert.ToString(cell, CultureInfo.InvariantCulture)?.Trim();
                 return f.Options.FirstOrDefault(o => o.Label == text)?.Value ?? text;
+            case "dict": case "user": case "dept": return Convert.ToString(cell, CultureInfo.InvariantCulture);
             case "string": case "text": return Convert.ToString(cell, CultureInfo.InvariantCulture);
             default: return cell;
         }

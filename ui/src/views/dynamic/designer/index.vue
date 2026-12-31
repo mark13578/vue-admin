@@ -75,6 +75,7 @@
                 <el-input-number v-if="row.type === 'string'" v-model="row.length" :min="1" :max="2000" controls-position="right" size="small" style="width: 110px" />
                 <el-input-number v-else-if="row.type === 'decimal'" v-model="row.scale" :min="0" :max="8" controls-position="right" size="small" style="width: 110px" />
                 <el-button v-else-if="row.type === 'select'" size="small" @click="editOptions(row)">選項（{{ row.options?.length || 0 }}）</el-button>
+                <el-select v-else-if="row.type === 'dict'" v-model="row.dictType" filterable placeholder="字典類型" size="small" style="width: 130px"><el-option v-for="t in dictTypes" :key="t.dictType" :label="`${t.dictName}（${t.dictType}）`" :value="t.dictType" /></el-select>
               </template>
             </el-table-column>
             <el-table-column label="必填" width="60" align="center"><template #default="{ row }"><el-checkbox v-model="row.required" /></template></el-table-column>
@@ -119,7 +120,7 @@
               <template v-if="r.action === 'setField'"><el-select v-model="r.field" filterable placeholder="欄位" style="width: 150px"><el-option v-for="f in def.fields" :key="f.name" :label="f.label || f.name" :value="f.name" /></el-select><span>設為</span><el-input v-model="r.value" placeholder="值；可用雙大括號包欄位名帶入欄位值" style="width: 260px" /></template>
               <template v-else-if="r.action === 'reject'"><el-input v-model="r.message" placeholder="顯示給使用者的訊息" style="width: 420px" /></template>
               <template v-else>
-                <el-select v-model="r.userField" clearable filterable placeholder="使用者編號欄位" style="width: 170px"><el-option v-for="f in def.fields.filter(f => f.type === 'int')" :key="f.name" :label="f.label || f.name" :value="f.name" /></el-select>
+                <el-select v-model="r.userField" clearable filterable placeholder="使用者編號欄位" style="width: 170px"><el-option v-for="f in def.fields.filter(f => ['int', 'user'].includes(f.type))" :key="f.name" :label="f.label || f.name" :value="f.name" /></el-select>
                 <span>或使用者編號</span><el-input-number v-model="r.userId" :min="1" controls-position="right" style="width: 120px" />
                 <el-input v-model="r.title" placeholder="通知標題" style="width: 220px" /><el-input v-model="r.content" placeholder="內容" style="width: 280px" />
               </template>
@@ -143,10 +144,11 @@ import { ref, reactive, getCurrentInstance } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { listForms, getForm, saveForm, validateForm, publishForm, delForm, exportForm, publishedForms } from '@/api/dynamic'
 import { startable } from '@/api/workflow'
+import { optionselect as dictTypeOptions } from '@/api/system/dict/type'
 
 const { proxy } = getCurrentInstance()
 const KINDS = { single: '單表', master: '主表', detail: '明細表', tree: '樹表' }
-const TYPES = { string: '文字', text: '長文字', int: '整數', decimal: '小數', date: '日期', datetime: '日期時間', bool: '是／否', select: '下拉' }
+const TYPES = { string: '文字', text: '長文字', int: '整數', decimal: '小數', date: '日期', datetime: '日期時間', bool: '是／否', select: '下拉', dict: '字典', user: '使用者', dept: '部門' }
 const ON = { beforeSave: '儲存前', afterSave: '儲存後', afterApproved: '簽核核准後', afterRejected: '簽核否決後' }
 const OPS = [{ value: 'eq', label: '等於' }, { value: 'ne', label: '不等於' }, { value: 'gt', label: '大於' }, { value: 'ge', label: '大於等於' }, { value: 'lt', label: '小於' }, { value: 'le', label: '小於等於' }, { value: 'in', label: '屬於（逗號分隔）' }, { value: 'contains', label: '包含' }, { value: 'empty', label: '是空的' }, { value: 'notEmpty', label: '不是空的' }]
 
@@ -157,7 +159,7 @@ const form = reactive({ formId: null })
 const published = ref(false)
 const publishedNames = ref(new Set())
 const def = ref(blankDef())
-const masters = ref([]); const flows = ref([])
+const masters = ref([]); const flows = ref([]); const dictTypes = ref([])
 const fileRef = ref(null)
 const optOpen = ref(false); const optText = ref(''); let optRow = null
 
@@ -176,6 +178,7 @@ async function openDesigner(d, formId, isPub) {
   form.formId = formId; published.value = isPub; def.value = normalize(d); tab.value = 'base'
   publishedNames.value = new Set(isPub ? def.value.fields.map(f => f.name) : [])
   const [m, w] = await Promise.all([publishedForms().then(r => r.data.filter(x => x.kind === 'master')), startable().then(r => r.data).catch(() => [])])
+  dictTypes.value = (await dictTypeOptions().catch(() => ({ data: [] }))).data || []
   masters.value = m; flows.value = w; open.value = true
 }
 function create() { const d = blankDef(); d.fields.push({ name: 'name', label: '名稱', type: 'string', required: true, inList: true, inSearch: true, searchMode: 'like', inForm: true }); d.titleField = 'name'; openDesigner(d, null, false) }
@@ -192,7 +195,7 @@ function saveOptions() {
 
 function payload() {
   const d = JSON.parse(JSON.stringify(def.value))
-  for (const f of d.fields) { if (f.type !== 'select') f.options = []; if (!f.inSearch) f.searchMode = ''; else if (!f.searchMode && ['string', 'text'].includes(f.type)) f.searchMode = 'like'; else if (!f.searchMode && ['int', 'decimal', 'select', 'bool'].includes(f.type)) f.searchMode = f.type === 'int' || f.type === 'decimal' ? 'range' : 'eq'; if (f.default === '') f.default = null }
+  for (const f of d.fields) { if (f.type !== 'select') f.options = []; if (f.type !== 'dict') f.dictType = null; if (!f.inSearch) f.searchMode = ''; else if (!f.searchMode && ['string', 'text'].includes(f.type)) f.searchMode = 'like'; else if (!f.searchMode && ['int', 'decimal', 'select', 'bool', 'dict', 'user', 'dept'].includes(f.type)) f.searchMode = f.type === 'int' || f.type === 'decimal' ? 'range' : 'eq'; if (f.default === '') f.default = null }
   if (d.kind !== 'detail') d.parentCode = null
   if (d.kind === 'detail') d.workflowCode = null
   if (!d.workflowCode) d.workflowCode = null

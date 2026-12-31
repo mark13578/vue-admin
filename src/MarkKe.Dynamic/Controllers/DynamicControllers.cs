@@ -203,3 +203,22 @@ public class DynDataController : DynBase
         return Ok(AjaxResult.Success("操作成功", await _svc.ExecuteActionAsync(code, id, key, Me, HttpContext.RequestAborted)));
     }
 }
+
+// ============================================================ 關聯欄位的選項（字典、使用者、部門）
+[Authorize]
+[ApiController]
+[Route("dyn/ref")]
+public class DynRefController : DynBase
+{
+    private readonly DynamicService _svc;
+    public DynRefController(DynamicService svc) => _svc = svc;
+
+    [HttpGet("dict/{type}")]
+    public async Task<IActionResult> Dict(string type) => Ok(AjaxResult.Success("操作成功", await _svc.DictOptionsAsync(type, HttpContext.RequestAborted)));
+
+    [HttpGet("user")]
+    public async Task<IActionResult> Users([FromQuery] string? keyword, [FromQuery] int limit = 30) => Ok(AjaxResult.Success("操作成功", await _svc.UserOptionsAsync(keyword, limit, HttpContext.RequestAborted)));
+
+    [HttpGet("dept")]
+    public async Task<IActionResult> Dept() => Ok(AjaxResult.Success("操作成功", await _svc.DeptOptionsAsync(HttpContext.RequestAborted)));
+}

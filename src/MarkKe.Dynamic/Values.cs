@@ -46,7 +46,15 @@ public static class Values
                 if (!f.Options.Any(o => o.Value == s)) throw new ServiceException($"「{f.Label}」不是有效的選項");
                 return s;
             }
+            case FieldTypes.Dict:
+            {
+                var s = Convert.ToString(v, CultureInfo.InvariantCulture)!;
+                if (s.Length > 100) throw new ServiceException($"「{f.Label}」值太長");
+                return s;
+            }
             case FieldTypes.Int:
+            case FieldTypes.User:
+            case FieldTypes.Dept:
                 if (v is long l) return l;
                 if (v is decimal dm && dm == decimal.Truncate(dm)) return (long)dm;
                 if (v is string si && long.TryParse(si, NumberStyles.Integer, CultureInfo.InvariantCulture, out var pl)) return pl;
@@ -90,7 +98,7 @@ public static class Values
         switch (f.Type)
         {
             case FieldTypes.Bool: return v is bool b ? b : Convert.ToInt64(v, CultureInfo.InvariantCulture) != 0;
-            case FieldTypes.Int: return Convert.ToInt64(v, CultureInfo.InvariantCulture);
+            case FieldTypes.Int or FieldTypes.User or FieldTypes.Dept: return Convert.ToInt64(v, CultureInfo.InvariantCulture);
             case FieldTypes.Decimal: return Convert.ToDecimal(v, CultureInfo.InvariantCulture);
             case FieldTypes.Date: return v is DateTime d ? d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : Convert.ToString(v, CultureInfo.InvariantCulture)![..Math.Min(10, Convert.ToString(v, CultureInfo.InvariantCulture)!.Length)];
             case FieldTypes.DateTime: return v is DateTime dt ? dt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) : Convert.ToString(v, CultureInfo.InvariantCulture)!.Replace('T', ' ').Split('.')[0];

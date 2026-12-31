@@ -6,8 +6,8 @@ namespace MarkKe.Dynamic;
 
 public static class FieldTypes
 {
-    public const string String = "string", Text = "text", Int = "int", Decimal = "decimal", Date = "date", DateTime = "datetime", Bool = "bool", Select = "select";
-    public static readonly string[] All = [String, Text, Int, Decimal, Date, DateTime, Bool, Select];
+    public const string String = "string", Text = "text", Int = "int", Decimal = "decimal", Date = "date", DateTime = "datetime", Bool = "bool", Select = "select", Dict = "dict", User = "user", Dept = "dept";
+    public static readonly string[] All = [String, Text, Int, Decimal, Date, DateTime, Bool, Select, Dict, User, Dept];
 }
 
 public static class FormKinds
@@ -35,6 +35,8 @@ public class FieldDef
     /// <summary>文字長度（string）；decimal 的小數位數用 <see cref="Scale"/>。</summary>
     public int Length { get; set; } = 100;
     public int Scale { get; set; } = 2;
+    /// <summary>字典類型（<c>dict</c> 欄位用，對應「系統管理 → 字典管理」的字典類型）。</summary>
+    public string? DictType { get; set; }
     public bool Required { get; set; }
     public bool Unique { get; set; }
     public string? Default { get; set; }
@@ -112,6 +114,7 @@ public class FormDef
             if (!FieldTypes.All.Contains(f.Type)) errs.Add($"欄位「{who}」的型別不正確");
             if (f.Type == FieldTypes.String && (f.Length < 1 || f.Length > 2000)) errs.Add($"欄位「{who}」的長度要在 1 到 2000 之間（更長的請用「長文字」）");
             if (f.Type == FieldTypes.Decimal && (f.Scale < 0 || f.Scale > 8)) errs.Add($"欄位「{who}」的小數位數要在 0 到 8 之間");
+            if (f.Type == FieldTypes.Dict && string.IsNullOrWhiteSpace(f.DictType)) errs.Add($"欄位「{who}」要指定字典類型");
             if (f.Type == FieldTypes.Select && (f.Options.Count == 0 || f.Options.Any(o => string.IsNullOrWhiteSpace(o.Value) || string.IsNullOrWhiteSpace(o.Label)) || f.Options.Select(o => o.Value).Distinct().Count() != f.Options.Count))
                 errs.Add($"下拉欄位「{who}」需要至少一個選項，且選項的值不能空白或重複");
             if (f.Unique && f.Type is FieldTypes.Text) errs.Add($"長文字欄位「{who}」不能設為唯一");

@@ -21,3 +21,8 @@ export const dyn = code => ({
   submit: id => request({ url: `/dyn/data/${code}/${id}/submit`, method: 'post' }),
   action: (id, key) => request({ url: `/dyn/data/${code}/${id}/action/${key}`, method: 'post' })
 })
+
+// 關聯欄位的選項
+export const refDict = type => request({ url: `/dyn/ref/dict/${encodeURIComponent(type)}`, method: 'get' })
+export const refUser = keyword => request({ url: '/dyn/ref/user', method: 'get', params: { keyword } })
+export const refDept = () => request({ url: '/dyn/ref/dept', method: 'get' })

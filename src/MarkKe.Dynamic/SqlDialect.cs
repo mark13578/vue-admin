@@ -33,9 +33,9 @@ public sealed class SqlDialect
 
     public string ColumnType(FieldDef f) => f.Type switch
     {
-        FieldTypes.String or FieldTypes.Select => Provider switch { Kind.Sqlite => "TEXT", Kind.SqlServer => $"NVARCHAR({Math.Max(f.Length, f.Type == FieldTypes.Select ? 100 : 1)})", _ => $"VARCHAR({Math.Max(f.Length, f.Type == FieldTypes.Select ? 100 : 1)})" },
+        FieldTypes.String or FieldTypes.Select or FieldTypes.Dict => Provider switch { Kind.Sqlite => "TEXT", Kind.SqlServer => $"NVARCHAR({Math.Max(f.Length, f.Type != FieldTypes.String ? 100 : 1)})", _ => $"VARCHAR({Math.Max(f.Length, f.Type != FieldTypes.String ? 100 : 1)})" },
         FieldTypes.Text => Provider switch { Kind.MySql => "LONGTEXT", Kind.SqlServer => "NVARCHAR(MAX)", _ => "TEXT" },
-        FieldTypes.Int => Provider switch { Kind.Sqlite or Kind.Postgres => "BIGINT", Kind.MySql => "BIGINT", _ => "BIGINT" },
+        FieldTypes.Int or FieldTypes.User or FieldTypes.Dept => Provider switch { Kind.Sqlite or Kind.Postgres => "BIGINT", Kind.MySql => "BIGINT", _ => "BIGINT" },
         FieldTypes.Decimal => Provider == Kind.Sqlite ? "NUMERIC" : $"DECIMAL(24,{f.Scale})",
         FieldTypes.Date => Provider == Kind.Sqlite ? "TEXT" : "DATE",
         FieldTypes.DateTime => Provider switch { Kind.Sqlite => "TEXT", Kind.SqlServer => "DATETIME2", Kind.Postgres => "TIMESTAMP", _ => "DATETIME" },

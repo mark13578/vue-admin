@@ -455,4 +455,60 @@ public class DynamicTests : IClassFixture<ApiFactory>, IDisposable
         var bad = await admin.PostAsync($"/dyn/data/{code}/importData", new MultipartFormDataContent { { new ByteArrayContent("hi"u8.ToArray()), "file", "a.xlsx" } });
         Assert.Equal(500, (await J(bad)).GetProperty("code").GetInt32());
     }
+
+    // ================================================================ 關聯欄位
+    [Fact]
+    public async Task Reference_fields_check_existence_show_labels_and_import_by_text()
+    {
+        var (app, admin) = await Start();
+        var dictType = Code("dyn_dict_");
+        using (var scope = app.Services.CreateScope())
+        {
+            var core = scope.ServiceProvider.GetRequiredService<MarkKeDbContext>();
+            core.SysDictData.Add(new MarkKe.Data.Entities.SysDictData { DictType = dictType, DictLabel = "高", DictValue = "h", DictSort = 1, Status = "0" });
+            core.SysDictData.Add(new MarkKe.Data.Entities.SysDictData { DictType = dictType, DictLabel = "低", DictValue = "l", DictSort = 2, Status = "0" });
+            await core.SaveChangesAsync();
+        }
+        var code = Code("ref");
+        var bad = await J(await admin.PostAsJsonAsync("/dyn/form/validate", new { code, name = "x", kind = "single", fields = new object[] { F("lv", "等級", "dict") } }));
+        Assert.Contains(bad.GetProperty("data").EnumerateArray(), e => e.GetString()!.Contains("字典類型"));
+
+        await Design(admin, new
+        {
+            code, name = "關聯", kind = "single", titleField = "title",
+            fields = new object[] { F("title", "標題", "string", new { required = true }), F("lv", "等級", "dict", new { dictType }), F("owner", "負責人", "user"), F("dept", "部門", "dept") }
+        });
+        var opts = (await J(await admin.GetAsync($"/dyn/ref/dict/{dictType}"))).GetProperty("data");
+        Assert.Equal(["h", "l"], opts.EnumerateArray().Select(o => o.GetProperty("value").GetString()!).ToArray());
+        Assert.Contains(((await J(await admin.GetAsync("/dyn/ref/user?keyword=admin"))).GetProperty("data")).EnumerateArray(), u => u.GetProperty("account").GetString() == "admin");
+        Assert.True((await J(await admin.GetAsync("/dyn/ref/dept"))).GetProperty("data").GetArrayLength() > 0);
+
+        var deptId = (await J(await admin.GetAsync("/dyn/ref/dept"))).GetProperty("data")[0].GetProperty("id").GetInt64();
+        var ok = await J(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { title = "一", lv = "h", owner = 1, dept = deptId }));
+        Assert.Equal(200, ok.GetProperty("code").GetInt32());
+        var id = ok.GetProperty("data").GetProperty("id").GetInt64();
+        var row = (await J(await admin.GetAsync($"/dyn/data/{code}/{id}"))).GetProperty("data");
+        Assert.Equal("h", row.GetProperty("lv").GetString()); Assert.Equal("高", row.GetProperty("lv__label").GetString());
+        Assert.Equal(1, row.GetProperty("owner").GetInt64()); Assert.False(string.IsNullOrEmpty(row.GetProperty("owner__label").GetString()));
+        Assert.False(string.IsNullOrEmpty(row.GetProperty("dept__label").GetString()));
+        Assert.Equal("高", (await J(await admin.GetAsync($"/dyn/data/{code}/list"))).GetProperty("rows")[0].GetProperty("lv__label").GetString());
+
+        Assert.Contains("字典值不存在", await Err(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { title = "二", lv = "zzz" })));
+        Assert.Contains("使用者不存在", await Err(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { title = "三", owner = 987654 })));
+        Assert.Contains("部門不存在", await Err(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { title = "四", dept = 987654 })));
+
+        // Excel：匯入用文字（標籤、帳號），匯出也是文字
+        var ms = new MemoryStream();
+        await MiniExcelLibs.MiniExcel.SaveAsAsync(ms, new[]
+        {
+            new Dictionary<string, object?> { ["標題"] = "匯入一", ["等級"] = "低", ["負責人"] = "admin", ["部門"] = null },
+            new Dictionary<string, object?> { ["標題"] = "匯入二", ["等級"] = "不存在", ["負責人"] = null, ["部門"] = null },
+        });
+        var form = new MultipartFormDataContent { { new ByteArrayContent(ms.ToArray()), "file", "a.xlsx" } };
+        var msg = (await J(await admin.PostAsync($"/dyn/data/{code}/importData", form))).GetProperty("msg").GetString()!;
+        Assert.Contains("新增 1 筆", msg); Assert.Contains("找不到「不存在」", msg);
+        var exp = await admin.PostAsync($"/dyn/data/{code}/export", new FormUrlEncodedContent(new Dictionary<string, string>()));
+        var rows = MiniExcelLibs.MiniExcel.Query(await exp.Content.ReadAsStreamAsync(), useHeaderRow: true).Cast<IDictionary<string, object?>>().ToList();
+        Assert.Contains(rows, r => (string?)r["標題"] == "匯入一" && (string?)r["等級"] == "低");
+    }
 }
