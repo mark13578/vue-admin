@@ -141,6 +141,10 @@ $env:Cache__RedisConnection="localhost:6379"
 
 客製功能做成獨立 `.dll`，放進安裝資料夾的 `Extensions`，重新啟動即自動載入，不用改核心程式，也不會被升級覆蓋。前端客製頁面放 `ui/src/views/custom/`。範例與教學（做一個客戶管理模組）見 [docs/extensions-tutorial.md](docs/extensions-tutorial.md)，規則與參考見 [docs/extensions.md](docs/extensions.md)。
 
+## 通知引擎
+
+核心內建 Email、LINE、微信公眾號、站內信四個通道。開發人員注入 `INotifier` 一行就能發通知；管理者在「通知中心」自己設定範本，以及「什麼事件、誰、用哪個通道收到」。每個租戶各自設定通道金鑰。LINE／微信可由使用者用綁定碼自助綁定。用法、各通道設定與限制見 [docs/notify.md](docs/notify.md)。
+
 ## 登入原則
 
 「系統管理 > 登入原則」以**租戶為單位**設定：驗證碼、自助註冊、登入失敗鎖定、密碼長度與複雜度、初始密碼、首次登入須改密碼、密碼有效天數。預設值與舊版行為相同（長度 5–20、不限字元、失敗 5 次鎖 10 分鐘、需要驗證碼、不開放註冊、初始密碼 `123456`）。須改密碼的使用者登入後只能使用個人中心，改完才解除。網站標題可在設定檔 `Site:Title` 設定。

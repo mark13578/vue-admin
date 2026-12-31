@@ -22,6 +22,14 @@
 
 ## 2026-12-31
 
+### 通知引擎（新模組 `MarkKe.Notify`）
+- 四個通道：Email（SMTP）、LINE Messaging API、微信公眾號（客服訊息與模板訊息、access_token 自動快取與過期重取）、站內信。每個租戶各自設定，機密欄位在後台遮蔽。
+- 開發人員用 `INotifier`：`PublishAsync`（發出事件，由後台規則決定誰收到）、`SendTemplateAsync`、`SendAsync`；發送失敗不丟例外，記錄在「發送紀錄」。擴充模組用 `AddNotifyEvent` 註冊事件。
+- 後台「通知中心」：我的通知、通道設定（含回呼網址與發送測試）、通知範本（`{{參數}}`）、通知規則（事件 → 範本 → 通道 → 收件對象：指定使用者／角色／事件參數／呼叫端指定）、發送紀錄。
+- LINE／微信回呼網址 `/notify/webhook/{line|wechat}/{租戶代碼}`（簽章驗證）與綁定碼綁定。
+- 新增 `ITenantDataCleaner`：模組與擴充可在刪除租戶時清除自己的資料。內建模組改由 `ExtensionLoader.BuiltIn` 載入，與外部擴充走同一套機制。
+- 說明見 [docs/notify.md](docs/notify.md)。尚未做：LINE／微信登入、網頁推播、失敗重試。
+
 ### 擴充模組機制
 - 客製功能做成獨立 `.dll` 放進 `Extensions` 資料夾，重新啟動自動載入，不必改核心或重新建置：實作 `IMarkKeExtension`（`ConfigureServices` 註冊服務、`InitializeAsync` 建表與補選單），Controller 自動加入路由。選單用 `ExtensionMenus.EnsureAsync`（可重複執行、不覆寫、自動授權給租戶管理員）。
 - 載入或初始化失敗只略過該模組；`GET /system/extension/list`（平台管理員）可查載入狀態。`Extensions:Path`／`Extensions:Enabled` 可調整。

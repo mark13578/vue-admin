@@ -8,6 +8,7 @@ using MarkKe.Common.Exceptions;
 using MarkKe.Common.Utils;
 using MarkKe.Data;
 using MarkKe.Data.Entities;
+using MarkKe.Framework.Extensions;
 using MarkKe.Framework.Services;
 
 namespace MarkKe.System.Services;
@@ -279,6 +280,10 @@ public partial class SysTenantService
         await db.SysLoginPolicies.ExecuteDeleteAsync();
         await db.SysTenants.Where(x => x.TenantId == tenantId).ExecuteDeleteAsync();
         await tx.CommitAsync();
+
+        // 模組與擴充自己的資料（通知、客製資料表…）
+        foreach (var cleaner in scope.ServiceProvider.GetServices<ITenantDataCleaner>())
+            await cleaner.DeleteTenantDataAsync(tenantId);
 
         await _cache.RemoveAsync(DbTenantProvider.CacheKey(tenantId));
     }

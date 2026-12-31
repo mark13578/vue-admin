@@ -5,6 +5,7 @@
     <Project Path="src/MarkKe.Data/MarkKe.Data.csproj" />
     <Project Path="src/MarkKe.Framework/MarkKe.Framework.csproj" />
     <Project Path="src/MarkKe.Generator/MarkKe.Generator.csproj" />
+    <Project Path="src/MarkKe.Notify/MarkKe.Notify.csproj" />
     <Project Path="src/MarkKe.Quartz/MarkKe.Quartz.csproj" />
     <Project Path="src/MarkKe.System/MarkKe.System.csproj" />
   </Folder>

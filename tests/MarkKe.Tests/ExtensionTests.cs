@@ -75,7 +75,7 @@ public class ExtensionTests : IClassFixture<ApiFactory>
     {
         using var f = With(Path.Combine(AppContext.BaseDirectory, "no-such-extensions"));
         var admin = await AdminAsync(f);
-        Assert.Empty(f.Services.GetRequiredService<IReadOnlyList<ExtensionInfo>>());
+        Assert.DoesNotContain(f.Services.GetRequiredService<IReadOnlyList<ExtensionInfo>>(), e => e.File != "(內建)");   // 內建模組（通知引擎）不受影響
         Assert.Equal(404, (int)(await admin.GetAsync("/sample/hello")).StatusCode);
     }
 
@@ -104,7 +104,7 @@ public class ExtensionTests : IClassFixture<ApiFactory>
     public async Task Disabled_setting_skips_loading_even_if_the_folder_exists()
     {
         using var f = _f.WithWebHostBuilder(b => { b.UseSetting("Extensions:Path", SampleDir); b.UseSetting("Extensions:Enabled", "false"); });
-        Assert.Empty(f.Services.GetRequiredService<IReadOnlyList<ExtensionInfo>>());
+        Assert.DoesNotContain(f.Services.GetRequiredService<IReadOnlyList<ExtensionInfo>>(), e => e.File != "(內建)");   // 內建模組（通知引擎）不受影響
     }
 
     [Fact]

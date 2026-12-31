@@ -30,6 +30,8 @@ builder.Services.AddMarkKeGenerator();
 
 // 擴充模組：自動載入 Extensions 資料夾裡的 .dll（見 docs/extensions.md）
 var extensions = ExtensionLoader.Load(builder.Configuration, Console.WriteLine);
+// 內建模組（與擴充模組走同一套機制，不需要放 .dll）
+extensions.Insert(0, ExtensionLoader.BuiltIn(new MarkKe.Notify.NotifyModule()));
 builder.Services.AddSingleton<IReadOnlyList<ExtensionInfo>>(extensions);
 
 var mvc = builder.Services.AddControllers();

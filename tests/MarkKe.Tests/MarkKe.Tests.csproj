@@ -28,6 +28,7 @@
     <ProjectReference Include="..\..\src\MarkKe.Common\MarkKe.Common.csproj" />
     <ProjectReference Include="..\..\src\MarkKe.Data\MarkKe.Data.csproj" />
     <ProjectReference Include="..\..\src\MarkKe.Framework\MarkKe.Framework.csproj" />
+    <ProjectReference Include="..\..\src\MarkKe.Notify\MarkKe.Notify.csproj" />
     <ProjectReference Include="..\..\src\MarkKe.System\MarkKe.System.csproj" />
   </ItemGroup>
 

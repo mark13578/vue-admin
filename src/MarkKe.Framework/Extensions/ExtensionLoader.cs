@@ -19,6 +19,10 @@ public sealed class ExtensionInfo
 /// <summary>掃描 <c>Extensions</c> 資料夾並載入模組。</summary>
 public static class ExtensionLoader
 {
+    /// <summary>把隨主程式發行的內建模組，包成與外部 .dll 擴充相同的資訊。</summary>
+    public static ExtensionInfo BuiltIn(IMarkKeExtension instance)
+        => new() { Name = instance.Name, Version = instance.Version, File = "(內建)", Assembly = instance.GetType().Assembly, Instance = instance };
+
     /// <summary>
     /// 資料夾由 <c>Extensions:Path</c> 指定，預設為程式所在資料夾下的 <c>Extensions</c>。
     /// 每個模組可以直接放 .dll，或放在自己的子資料夾（<c>Extensions/Crm/Crm.dll</c>，相依的 .dll 放在同一個子資料夾）。

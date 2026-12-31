@@ -45,7 +45,8 @@ public class MyCrmExtension : IMarkKeExtension
 
 ### 資料表
 - 模組自己的資料表，在 `InitializeAsync` 裡用 `db.Database.ExecuteSqlRawAsync("CREATE TABLE IF NOT EXISTS ...")` 建立；要同時支援多種資料庫時依 `db.Database.ProviderName` 分支。
-- 要依租戶隔離資料，資料表加 `tenant_id` 欄位，查詢時用 `MarkKeDbContext.CurrentTenantId` 過濾。
+- 要依租戶隔離資料，資料表加 `tenant_id` 欄位，查詢時用 `MarkKeDbContext.CurrentTenantId` 過濾。刪除租戶時要一併清掉你的資料，註冊 `ITenantDataCleaner`（見 [notify.md](notify.md) 的做法）。
+- 要發通知（Email／LINE／微信／站內信），注入 `INotifier`，用法見 [notify.md](notify.md)。
 - 也可以在模組裡自己定義 `DbContext`，使用同一組連線字串（`configuration.GetConnectionString("Default")`）。
 
 ### 設定
