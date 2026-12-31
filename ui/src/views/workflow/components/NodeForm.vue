@@ -22,6 +22,7 @@
         <el-input-number v-model="node.timeoutHours" :min="0" :max="8760" controls-position="right" /> 小時
         <div class="hint">0 = 不提醒。逾時會發出「簽核：待辦逾時」通知事件。</div>
       </el-form-item>
+      <el-form-item label="表單欄位權限"><FieldPerms :node="node" /></el-form-item>
     </template>
     <div v-else-if="node.type === 'exclusive'" class="hint">條件分支：到連線上設定條件，由上而下第一條符合的往下走；沒有符合時走標為「其他情況」的那條。</div>
     <div v-else-if="node.type === 'parallelSplit'" class="hint">並簽分流：所有出線同時進行。</div>
@@ -31,6 +32,7 @@
 
 <script setup>
 import ApproverEditor from './ApproverEditor.vue'
+import FieldPerms from './FieldPerms.vue'
 import { MODE_OPTIONS, SELF_OPTIONS } from './graphModel'
 defineProps({ node: { type: Object, required: true } })
 defineEmits(['rename'])

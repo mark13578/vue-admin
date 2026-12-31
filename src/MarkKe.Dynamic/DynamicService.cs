@@ -137,6 +137,13 @@ public partial class DynamicService
                 await _store.InsertAsync(d.Table, dv, ct);
             }
         }
+        if (old is null) Log(code, rid, "create", user, null, null, "", "建立", null, "新增一筆");
+        else
+        {
+            foreach (var f in p.Def.Fields) if (values.ContainsKey(f.Name)) Log(code, rid, "edit", user, null, null, f.Name, f.Label, old.GetValueOrDefault(f.Name), values[f.Name]);
+            foreach (var d in detailForms) if (details.TryGetValue(d.Def.Code, out var dl)) Log(code, rid, "edit", user, null, null, d.Def.Code, d.Def.Name, "（原有明細）", $"{dl.Count} 列（整批更新）");
+        }
+        await _db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
         // 5) 儲存後
@@ -204,6 +211,8 @@ public partial class DynamicService
         await using var tx = await _store.BeginAsync(ct);
         foreach (var d in detailForms) foreach (var id in ids) await _store.DeleteByMasterAsync(d.Table, id, ct);
         await _store.DeleteAsync(p.Table, ids, ct);
+        foreach (var row in rows) Log(code, Convert.ToInt64(row[SystemColumns.Id]), "delete", user, null, null, "", "刪除", "一筆", null);
+        await _db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         foreach (var row in rows)
         {

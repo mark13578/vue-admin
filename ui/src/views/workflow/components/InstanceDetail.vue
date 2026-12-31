@@ -9,10 +9,11 @@
           <el-descriptions-item label="起單時間">{{ fmt(d.startTime) }}</el-descriptions-item>
           <el-descriptions-item label="結束時間">{{ fmt(d.endTime) || '—' }}</el-descriptions-item>
           <el-descriptions-item label="單號">{{ d.instanceId }}</el-descriptions-item>
-          <el-descriptions-item v-if="Object.keys(d.data || {}).length" label="表單資料" :span="3">
+          <el-descriptions-item v-if="Object.keys(d.data || {}).length && !isDyn" label="表單資料" :span="3">
             <el-tag v-for="(v, k) in d.data" :key="k" type="info" style="margin-right: 6px">{{ k }}：{{ typeof v === 'object' ? JSON.stringify(v) : v }}</el-tag>
           </el-descriptions-item>
         </el-descriptions>
+        <TaskForm v-if="isDyn" :key="d.instanceId + '-' + d.tasks.length + d.status" ref="taskFormRef" :instance-id="d.instanceId" />
         <el-alert v-if="d.status === 'paused'" type="error" :closable="false" show-icon style="margin-top: 10px" :title="d.pauseReason || '流程暫停'" description="請管理員補好組織資料（部門主管、角色、職務）後恢復，或直接指定簽核人。" />
 
         <!-- 我的待辦處理 -->
@@ -86,6 +87,7 @@
 <script setup>
 import { ref, computed, getCurrentInstance } from 'vue'
 import DataEditor from './DataEditor.vue'
+import TaskForm from '@/views/dynamic/TaskForm.vue'
 import { statusTag, TASK_STATUS, ACTION_TEXT, KIND_TEXT, toRows, fromRows, fmt } from './wfText'
 import { searchUsers } from './org'
 import { getInstance, actTask, withdrawInstance, resumeInstance } from '@/api/workflow'
@@ -97,7 +99,8 @@ const user = useUserStore()
 const open = ref(false); const loading = ref(false); const busy = ref(false)
 const d = ref(null); const comment = ref(''); const rows = ref([])
 const pickOpen = ref(false); const pickAction = ref(''); const picked = ref(null); const options = ref([])
-const resumeOpen = ref(false); const resumeUsers = ref([])
+const resumeOpen = ref(false); const resumeUsers = ref([]); const taskFormRef = ref(null)
+const isDyn = computed(() => !!d.value?.businessKey?.startsWith('dyn:'))
 
 const mine = computed(() => d.value?.tasks.find(t => t.assigneeId === user.id && t.status === 'pending' && d.value.status !== 'paused'))
 const canWithdraw = computed(() => d.value && d.value.initiatorId === user.id && ['running', 'returned', 'paused'].includes(d.value.status))
@@ -120,7 +123,8 @@ async function run(fn, msg) {
   busy.value = true
   try { await fn(); proxy.$modal.msgSuccess(msg); emit('changed'); await reload() } finally { busy.value = false }
 }
-function act(action) {
+async function act(action) {
+  if (action === 'approve' && taskFormRef.value) { try { await taskFormRef.value.saveIfDirty() } catch { return } }
   if (['reject', 'returnPrevious', 'returnInitiator'].includes(action) && !comment.value.trim()) return proxy.$modal.msgWarning('請填寫意見')
   const body = { action, comment: comment.value || null }
   if (action === 'resubmit') body.data = fromRows(rows.value)

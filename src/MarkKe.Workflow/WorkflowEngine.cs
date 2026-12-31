@@ -49,6 +49,18 @@ public interface IWorkflowListener
     Task OnFinishedAsync(WfInstance instance, string result, CancellationToken ct);
 }
 
+/// <summary>處理待辦前的檢查（例如必填欄位）。擲出 <c>ServiceException</c> 即擋下這次操作。</summary>
+public interface IWorkflowActionGuard
+{
+    Task BeforeActAsync(WfInstance instance, WfTask task, WfNode? node, TaskActionRequest request, CancellationToken ct);
+}
+
+/// <summary>讀取單據明細時過濾表單資料（例如隱藏這一關看不到的欄位）。</summary>
+public interface IWorkflowDataFilter
+{
+    Task<Dictionary<string, object?>> FilterAsync(WfInstance instance, long viewerId, Dictionary<string, object?> data, CancellationToken ct);
+}
+
 /// <summary>簽核引擎對外的介面。開發人員在程式裡注入使用：起單、處理待辦、撤回。</summary>
 public interface IWorkflowService
 {
@@ -120,6 +132,7 @@ public class WorkflowEngine : IWorkflowService
         var graph = WfGraph.Parse((await _db.Definitions.AsNoTracking().FirstAsync(d => d.DefinitionId == inst.DefinitionId, ct)).GraphJson);
         var ni = await _db.NodeInsts.FirstAsync(n => n.NodeInstId == task.NodeInstId, ct);
         var isAddSign = task.Kind == WfTaskKind.AddSign;
+        foreach (var g in _sp.GetServices<IWorkflowActionGuard>()) await g.BeforeActAsync(inst, task, graph.Node(task.NodeId), req, ct);
 
         switch (req.Action)
         {

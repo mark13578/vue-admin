@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -272,10 +273,12 @@ public class WfInstanceController : WorkflowControllerBase
         var ids = tasks.Select(t => t.AssigneeId).Concat(logs.Where(l => l.UserId != null).Select(l => l.UserId!.Value)).Append(i.InitiatorId).Distinct().ToList();
         var names = await _core.SysUsers.AsNoTracking().Where(u => ids.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.NickName);
         string N(long? u) => u is { } v ? names.GetValueOrDefault(v, "#" + v) : "系統";
+        var filteredData = JsonSerializer.Deserialize<Dictionary<string, object?>>(i.DataJson) ?? new();
+        foreach (var f in HttpContext.RequestServices.GetServices<IWorkflowDataFilter>()) filteredData = await f.FilterAsync(i, me, filteredData, HttpContext.RequestAborted);
         return Ok(AjaxResult.Success("操作成功", new
         {
             i.InstanceId, i.Title, i.DefinitionCode, i.DefinitionName, i.Version, i.BusinessKey, i.Status, i.PauseReason, i.StartTime, i.EndTime, i.InitiatorId, initiator = N(i.InitiatorId),
-            data = JsonSerializer.Deserialize<JsonElement>(i.DataJson),
+            data = filteredData,
             tasks = tasks.Select(t => new { t.TaskId, t.NodeId, t.NodeName, t.AssigneeId, assignee = N(t.AssigneeId), t.Kind, t.Status, t.Action, t.Comment, t.CreateTime, t.DueTime, t.FinishTime }),
             logs = logs.Select(l => new { l.LogId, l.NodeName, l.UserId, user = N(l.UserId), l.Action, l.Comment, l.CreateTime })
         }));

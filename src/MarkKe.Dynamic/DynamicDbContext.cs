@@ -10,17 +10,22 @@ public class DynamicDbContext : DbContext
     public long CurrentTenantId => _tenant?.TenantId ?? TenantConstants.DefaultTenantId;
 
     public DbSet<DynForm> Forms => Set<DynForm>();
+    public DbSet<DynChangeLog> ChangeLogs => Set<DynChangeLog>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
         b.Entity<DynForm>().HasQueryFilter(x => x.TenantId == CurrentTenantId);
         b.Entity<DynForm>().HasIndex(x => new { x.TenantId, x.Code }).IsUnique();
+        b.Entity<DynChangeLog>().HasQueryFilter(x => x.TenantId == CurrentTenantId);
+        b.Entity<DynChangeLog>().HasIndex(x => new { x.TenantId, x.FormCode, x.RowId });
     }
 
     public override Task<int> SaveChangesAsync(CancellationToken ct = default)
     {
         foreach (var e in ChangeTracker.Entries<DynForm>())
             if (e.State == EntityState.Added) { e.Entity.TenantId = CurrentTenantId; e.Entity.CreateTime ??= DateTime.UtcNow; }
+        foreach (var e in ChangeTracker.Entries<DynChangeLog>())
+            if (e.State == EntityState.Added) { e.Entity.TenantId = CurrentTenantId; if (e.Entity.ChangeTime == default) e.Entity.ChangeTime = DateTime.UtcNow; }
         return base.SaveChangesAsync(ct);
     }
 }

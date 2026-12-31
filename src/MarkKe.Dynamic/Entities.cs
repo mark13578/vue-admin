@@ -23,3 +23,25 @@ public class DynForm
     [Column("create_time")] public DateTime? CreateTime { get; set; }
     [Column("update_time")] public DateTime? UpdateTime { get; set; }
 }
+
+/// <summary>表單資料的修改紀錄：誰、什麼時候、在哪個簽核關卡，把哪個欄位從什麼改成什麼。</summary>
+[Table("dyn_change_log")]
+public class DynChangeLog
+{
+    [Key, Column("log_id")] public long LogId { get; set; }
+    [Column("tenant_id")] public long TenantId { get; set; }
+    [Column("form_code"), MaxLength(30)] public string FormCode { get; set; } = "";
+    [Column("row_id")] public long RowId { get; set; }
+    /// <summary>create 建立、edit 一般修改、task 簽核關卡中修改、delete 刪除。</summary>
+    [Column("source"), MaxLength(10)] public string Source { get; set; } = "edit";
+    [Column("instance_id")] public long? InstanceId { get; set; }
+    [Column("task_id")] public long? TaskId { get; set; }
+    [Column("node_name"), MaxLength(100)] public string? NodeName { get; set; }
+    [Column("user_id")] public long? UserId { get; set; }
+    [Column("user_name"), MaxLength(64)] public string? UserName { get; set; }
+    [Column("field"), MaxLength(80)] public string Field { get; set; } = "";
+    [Column("field_label"), MaxLength(100)] public string? FieldLabel { get; set; }
+    [Column("old_value"), MaxLength(2000)] public string? OldValue { get; set; }
+    [Column("new_value"), MaxLength(2000)] public string? NewValue { get; set; }
+    [Column("change_time")] public DateTime ChangeTime { get; set; }
+}

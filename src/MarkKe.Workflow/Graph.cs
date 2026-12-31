@@ -86,6 +86,33 @@ public sealed class WfNode
     public string SelfRule { get; set; } = "skip";
     /// <summary>待辦逾時小時數，0 = 不逾時。</summary>
     public int TimeoutHours { get; set; }
+
+    /// <summary>這一關的表單欄位權限（綁定這個流程的自訂表單）。沒列出的欄位 = 唯讀。</summary>
+    public List<WfFieldPerm> FieldPerms { get; set; } = new();
+    /// <summary>這一關對明細表的權限（可否新增、刪除列）。沒列出 = 都不行。</summary>
+    public List<WfDetailPerm> DetailPerms { get; set; } = new();
+}
+
+public static class WfFieldModes
+{
+    public const string Hidden = "hidden", ReadOnly = "readonly", Edit = "edit", Required = "required";
+    public static readonly string[] All = [Hidden, ReadOnly, Edit, Required];
+}
+
+/// <summary>某個表單欄位在某一關的權限。<see cref="Field"/> 是欄位名；明細欄位寫成「明細表代碼.欄位名」。</summary>
+public sealed class WfFieldPerm
+{
+    public string Form { get; set; } = "";
+    public string Field { get; set; } = "";
+    public string Mode { get; set; } = WfFieldModes.ReadOnly;
+}
+
+public sealed class WfDetailPerm
+{
+    public string Form { get; set; } = "";
+    public string Detail { get; set; } = "";
+    public bool CanAdd { get; set; }
+    public bool CanDelete { get; set; }
 }
 
 /// <summary>流程圖：節點與連線。存成 JSON；之後的「簽核線」精靈與 bpmn.js 畫布都轉成這個格式。</summary>
@@ -122,6 +149,9 @@ public sealed class WfGraph
             else if (!ids.Add(n.Id)) errs.Add($"節點編號重複：{n.Id}");
         }
         string Label(WfNode n) => string.IsNullOrWhiteSpace(n.Name) ? n.Id : $"{n.Name}（{n.Id}）";
+        foreach (var n in Nodes)
+            foreach (var fp in n.FieldPerms)
+                if (!WfFieldModes.All.Contains(fp.Mode)) errs.Add($"關卡「{(string.IsNullOrWhiteSpace(n.Name) ? n.Id : n.Name)}」的欄位權限「{fp.Field}」模式不正確");
         if (Nodes.Count(n => n.Type == WfNodeTypes.Start) != 1) errs.Add("必須有且只有一個開始節點");
         if (!Nodes.Any(n => n.Type == WfNodeTypes.End)) errs.Add("至少要有一個結束節點");
         foreach (var e in Edges)

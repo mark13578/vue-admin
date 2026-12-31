@@ -186,6 +186,14 @@ public class DynDataController : DynBase
         return Ok(AjaxResult.Success(DynamicService.ImportMessage(r)));
     }
 
+    /// <summary>這筆資料的修改紀錄（誰、何時、哪個關卡、哪個欄位、舊值與新值）。</summary>
+    [HttpGet("{id:long}/changes")]
+    public async Task<IActionResult> Changes(string code, long id)
+    {
+        Need($"dyn:{code}:list");
+        return Ok(AjaxResult.Success("操作成功", await _svc.ChangesAsync(code, id, HttpContext.RequestAborted)));
+    }
+
     /// <summary>送去簽核（表單要綁定簽核流程）。回傳簽核單號。</summary>
     [Log(Title = "自訂表單送簽", BusinessType = BusinessType.Update)]
     [HttpPost("{id:long}/submit")]
@@ -221,4 +229,36 @@ public class DynRefController : DynBase
 
     [HttpGet("dept")]
     public async Task<IActionResult> Dept() => Ok(AjaxResult.Success("操作成功", await _svc.DeptOptionsAsync(HttpContext.RequestAborted)));
+}
+
+// ============================================================ 簽核關卡中的表單（簽核人看與改）
+[Authorize]
+[ApiController]
+[Route("dyn/task")]
+public class DynTaskController : DynBase
+{
+    private readonly DynamicService _svc;
+    public DynTaskController(DynamicService svc) => _svc = svc;
+
+    /// <summary>單據明細要顯示的表單：有我的待辦就依關卡權限（可編輯），否則唯讀；隱藏欄位已拿掉。不是自訂表單送的單回傳 null。</summary>
+    [HttpGet("instance/{instanceId:long}")]
+    public async Task<IActionResult> InstanceForm(long instanceId)
+        => Ok(AjaxResult.Success("操作成功", await _svc.InstanceFormAsync(instanceId, (Me ?? throw new ServiceException("未登入")).UserId, HttpContext.RequestAborted)));
+
+    /// <summary>簽核人在目前關卡修改表單（只能改這一關開放的欄位）。</summary>
+    [Log(Title = "簽核關卡修改表單", BusinessType = BusinessType.Update)]
+    [HttpPut("{taskId:long}")]
+    public async Task<IActionResult> Save(long taskId, [FromBody] JsonElement body)
+    {
+        await _svc.SaveTaskAsync(taskId, body, Me ?? throw new ServiceException("未登入"), HttpContext.RequestAborted);
+        return Ok(AjaxResult.Success());
+    }
+
+    /// <summary>設計流程用：綁定這個流程的表單與欄位清單。</summary>
+    [HttpGet("forms/{workflowCode}")]
+    public async Task<IActionResult> Forms(string workflowCode)
+    {
+        if (!Has("wf:definition:list") && !Has("dyn:form:list")) throw new ServiceException("沒有權限");
+        return Ok(AjaxResult.Success("操作成功", await _svc.FormsForWorkflowAsync(workflowCode, HttpContext.RequestAborted)));
+    }
 }

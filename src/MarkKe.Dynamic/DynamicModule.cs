@@ -21,6 +21,8 @@ public class DynamicModule : IMarkKeExtension
         services.AddScoped<DynamicDesigner>();
         services.AddScoped<ITenantDataCleaner, DynamicTenantCleaner>();
         services.AddSingleton<MarkKe.Workflow.IWorkflowListener, DynamicWorkflowListener>();
+        services.AddScoped<MarkKe.Workflow.IWorkflowActionGuard, DynamicWorkflowGuard>();
+        services.AddScoped<MarkKe.Workflow.IWorkflowDataFilter, DynamicDataFilter>();
     }
 
     public async Task InitializeAsync(IServiceProvider services, CancellationToken ct)

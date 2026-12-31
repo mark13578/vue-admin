@@ -38,6 +38,7 @@
             <el-button v-if="isTree" link type="primary" icon="Plus" v-hasPermi="[p('add')]" @click="openAdd(row.id)">新增下級</el-button>
             <el-button v-if="def.workflowCode && !locked(row)" link type="success" icon="Promotion" v-hasPermi="[p('submit')]" @click="submit(row)">送簽</el-button>
             <el-button v-for="a in actions" :key="a.key" link :type="a.type || 'primary'" v-hasPermi="[p('action')]" @click="runAction(a, row)">{{ a.label }}</el-button>
+            <el-button link icon="Clock" @click="openChanges(row)">紀錄</el-button>
             <el-button link type="danger" icon="Delete" :disabled="locked(row)" v-hasPermi="[p('remove')]" @click="remove([row.id])">刪除</el-button>
           </template>
         </el-table-column>
@@ -45,6 +46,16 @@
       <pagination v-show="!isTree && total > 0" :total="total" v-model:page="query.pageNum" v-model:limit="query.pageSize" @pagination="getList" />
 
       <excel-import-dialog ref="importRef" :title="def.name + '匯入'" :action="`/dyn/data/${code}/importData`" :template-action="`/dyn/data/${code}/importTemplate`" :template-file-name="code + '_template'" update-support-label="已存在（依「唯一」欄位）的資料就更新" @success="getList" />
+      <el-dialog v-model="logOpen" title="修改紀錄" width="860px" append-to-body>
+        <el-table :data="logs" size="small" max-height="460">
+          <el-table-column label="時間" width="140"><template #default="{ row }">{{ fmt(row.changeTime) }}</template></el-table-column>
+          <el-table-column label="人員" prop="userName" width="90" />
+          <el-table-column label="來源" width="120"><template #default="{ row }">{{ { create: '建立', edit: '修改', task: '簽核關卡', delete: '刪除' }[row.source] }}{{ row.nodeName ? '：' + row.nodeName : '' }}</template></el-table-column>
+          <el-table-column label="欄位" prop="fieldLabel" min-width="120" />
+          <el-table-column label="舊值" prop="oldValue" min-width="120" show-overflow-tooltip />
+          <el-table-column label="新值" prop="newValue" min-width="120" show-overflow-tooltip />
+        </el-table>
+      </el-dialog>
       <el-dialog v-model="open" :title="(form.id ? '修改' : '新增') + def.name" :width="meta.details.length ? '900px' : '600px'" append-to-body destroy-on-close>
         <el-form ref="formRef" :model="form" :rules="rules" label-width="110px">
           <el-form-item v-if="isTree" label="上層"><el-tree-select v-model="form.parentId" :data="treeOptions" node-key="id" :props="{ label: 'label', children: 'children' }" check-strictly default-expand-all style="width: 100%" /></el-form-item>
@@ -88,7 +99,7 @@
 <script setup name="DynamicPage">
 import { ref, reactive, computed, watch, getCurrentInstance } from 'vue'
 import { useRoute } from 'vue-router'
-import { dyn } from '@/api/dynamic'
+import { dyn, formChanges } from '@/api/dynamic'
 import RefInput from './RefInput.vue'
 
 const { proxy } = getCurrentInstance()
@@ -101,6 +112,8 @@ const selected = ref([]); const open = ref(false); const busy = ref(false); cons
 const form = ref({ details: {} })
 const sort = ref({})
 const importRef = ref(null)
+const logOpen = ref(false); const logs = ref([])
+async function openChanges(row) { logs.value = (await formChanges(code.value, row.id)).data; logOpen.value = true }
 
 const WF = { running: '簽核中', approved: '已核准', rejected: '已否決', withdrawn: '已撤回', returned: '被退回', paused: '暫停' }
 const wfTag = s => ({ running: 'primary', approved: 'success', rejected: 'danger', withdrawn: 'info', returned: 'warning', paused: 'danger' }[s] || 'info')

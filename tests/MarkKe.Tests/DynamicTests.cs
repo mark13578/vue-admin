@@ -511,4 +511,89 @@ public class DynamicTests : IClassFixture<ApiFactory>, IDisposable
         var rows = MiniExcelLibs.MiniExcel.Query(await exp.Content.ReadAsStreamAsync(), useHeaderRow: true).Cast<IDictionary<string, object?>>().ToList();
         Assert.Contains(rows, r => (string?)r["標題"] == "匯入一" && (string?)r["等級"] == "低");
     }
+
+    // ================================================================ 關卡欄位權限與修改紀錄
+    [Fact]
+    public async Task Stage_field_permissions_hide_lock_require_and_log_changes()
+    {
+        var (app, admin) = await Start();
+        var flow = Code("permflow"); var master = Code("po"); var detail = Code("poi");
+        var graph = new
+        {
+            nodes = new object[]
+            {
+                new { id = "s", type = "start" },
+                new { id = "a", type = "approval", name = "採購", mode = "all", selfRule = "allow", approvers = new[] { new { type = "user", userId = 1 } },
+                      fieldPerms = new object[] { new { form = master, field = "amount", mode = "required" }, new { form = master, field = "note", mode = "edit" }, new { form = master, field = "secret", mode = "hidden" }, new { form = master, field = detail + ".qty", mode = "edit" }, new { form = master, field = detail + ".item", mode = "readonly" } },
+                      detailPerms = new object[] { new { form = master, detail, canAdd = true, canDelete = false } } },
+                new { id = "e", type = "end" }
+            },
+            edges = new object[] { new { from = "s", to = "a" }, new { from = "a", to = "e" } }
+        };
+        var did = (await J(await admin.PostAsJsonAsync("/wf/definition", new { code = flow, name = "權限流程", graph }))).GetProperty("data").GetProperty("definitionId").GetInt64();
+        Assert.Equal(200, (await J(await admin.PostAsync($"/wf/definition/{did}/publish", null))).GetProperty("code").GetInt32());
+
+        await Design(admin, new { code = master, name = "請購單", kind = "master", titleField = "title", workflowCode = flow,
+            fields = new object[] { F("title", "標題", "string", new { required = true }), F("amount", "金額", "int"), F("note", "批註", "string"), F("secret", "機密", "string") } });
+        await Design(admin, new { code = detail, name = "請購明細", kind = "detail", parentCode = master, fields = new object[] { F("item", "品名", "string"), F("qty", "數量", "int") } });
+
+        var forms = (await J(await admin.GetAsync($"/dyn/task/forms/{flow}"))).GetProperty("data");
+        Assert.Equal(master, forms[0].GetProperty("code").GetString());
+        Assert.Equal(detail, forms[0].GetProperty("details")[0].GetProperty("code").GetString());
+
+        var id = (await J(await admin.PostAsJsonAsync($"/dyn/data/{master}", new { title = "T", secret = "S", details = new Dictionary<string, object> { [detail] = new[] { new { item = "螺絲", qty = 1 }, new { item = "螺帽", qty = 2 } } } }))).GetProperty("data").GetProperty("id").GetInt64();
+        var inst = (await J(await admin.PostAsync($"/dyn/data/{master}/{id}/submit", null))).GetProperty("data").GetProperty("instanceId").GetInt64();
+
+        // 簽核人看到的表單：機密欄位拿掉，權限標示正確
+        var view = (await J(await admin.GetAsync($"/dyn/task/instance/{inst}"))).GetProperty("data");
+        Assert.True(view.GetProperty("editable").GetBoolean());
+        var taskId = view.GetProperty("taskId").GetInt64();
+        Assert.Equal("required", view.GetProperty("perms").GetProperty("amount").GetString());
+        Assert.Equal("readonly", view.GetProperty("perms").GetProperty("title").GetString());
+        Assert.Equal("hidden", view.GetProperty("perms").GetProperty("secret").GetString());
+        Assert.False(view.GetProperty("row").TryGetProperty("secret", out _));
+        // 簽核單明細的表單資料也看不到機密欄位
+        var wfData = (await J(await admin.GetAsync($"/wf/instance/{inst}"))).GetProperty("data").GetProperty("data");
+        Assert.False(wfData.TryGetProperty("secret", out _)); Assert.True(wfData.TryGetProperty("title", out _));
+
+        // 必填沒填 → 不能同意
+        Assert.Contains("請先填寫「金額」", await Err(await admin.PostAsJsonAsync($"/wf/task/{taskId}/act", new { action = "approve" })));
+
+        // 修改：唯讀欄位被忽略、可改欄位生效；明細不能刪、可以新增、唯讀的品名不會被改
+        var lines = view.GetProperty("row").GetProperty("details").GetProperty(detail).EnumerateArray().ToList();
+        var l1 = lines[0].GetProperty("id").GetInt64(); var l2 = lines[1].GetProperty("id").GetInt64();
+        Assert.Contains("不能刪除", await Err(await admin.PutAsJsonAsync($"/dyn/task/{taskId}", new { note = "x", details = new Dictionary<string, object> { [detail] = new[] { new { id = l1, qty = 5 } } } })));
+        var save = await J(await admin.PutAsJsonAsync($"/dyn/task/{taskId}", new
+        {
+            title = "被竄改", amount = 99, note = "採購批註", secret = "改機密",
+            details = new Dictionary<string, object> { [detail] = new object[] { new { id = l1, item = "竄改品名", qty = 5 }, new { id = l2, qty = 2 }, new { item = "新品", qty = 9 } } }
+        }));
+        Assert.True(save.GetProperty("code").GetInt32() == 200, save.ToString());
+        var row = (await J(await admin.GetAsync($"/dyn/data/{master}/{id}"))).GetProperty("data");
+        Assert.Equal("T", row.GetProperty("title").GetString());                  // 唯讀：不變
+        Assert.Equal("S", row.GetProperty("secret").GetString());                 // 隱藏：不變
+        Assert.Equal(99, row.GetProperty("amount").GetInt64()); Assert.Equal("採購批註", row.GetProperty("note").GetString());
+        var dl = row.GetProperty("details").GetProperty(detail).EnumerateArray().ToList();
+        Assert.Equal(3, dl.Count);
+        Assert.Equal("螺絲", dl.Single(x => x.GetProperty("id").GetInt64() == l1).GetProperty("item").GetString());
+        Assert.Equal(5, dl.Single(x => x.GetProperty("id").GetInt64() == l1).GetProperty("qty").GetInt64());
+
+        // 簽核單的表單資料同步（條件分支才不會用舊值）
+        using (var scope = app.Services.CreateScope())
+            Assert.Contains("\"amount\":99", (await scope.ServiceProvider.GetRequiredService<MarkKe.Workflow.WorkflowDbContext>().Instances.AsNoTracking().FirstAsync(i => i.InstanceId == inst)).DataJson);
+
+        // 修改紀錄
+        var changes = (await J(await admin.GetAsync($"/dyn/data/{master}/{id}/changes"))).GetProperty("data").EnumerateArray().ToList();
+        Assert.Contains(changes, c => c.GetProperty("field").GetString() == "note" && c.GetProperty("source").GetString() == "task" && c.GetProperty("nodeName").GetString() == "採購" && c.GetProperty("newValue").GetString() == "採購批註");
+        Assert.Contains(changes, c => c.GetProperty("field").GetString() == "amount" && c.GetProperty("newValue").GetString() == "99");
+        Assert.DoesNotContain(changes, c => c.GetProperty("field").GetString() is "title" or "secret");
+        Assert.Contains(changes, c => c.GetProperty("field").GetString() == $"{detail}#{l1}.qty");
+        Assert.Contains(changes, c => c.GetProperty("source").GetString() == "create");
+
+        // 同意後資料鎖定，簽核人不能再改
+        Assert.Equal(200, (await J(await admin.PostAsJsonAsync($"/wf/task/{taskId}/act", new { action = "approve" }))).GetProperty("code").GetInt32());
+        Assert.Contains("已處理", await Err(await admin.PutAsJsonAsync($"/dyn/task/{taskId}", new { note = "後來" })));
+        var after = (await J(await admin.GetAsync($"/dyn/task/instance/{inst}"))).GetProperty("data");
+        Assert.False(after.GetProperty("editable").GetBoolean());
+    }
 }

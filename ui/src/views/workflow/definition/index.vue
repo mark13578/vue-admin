@@ -79,7 +79,7 @@
 </template>
 
 <script setup name="WfDefinition">
-import { ref, reactive, getCurrentInstance } from 'vue'
+import { ref, reactive, provide, computed, getCurrentInstance } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import LineWizard from '../components/LineWizard.vue'
 import BpmnCanvas from '../components/BpmnCanvas.vue'
@@ -93,6 +93,7 @@ const rows = ref([]); const total = ref(0); const loading = ref(false)
 const query = reactive({ pageNum: 1, pageSize: 10, name: '' })
 const open = ref(false); const saving = ref(false); const tab = ref('line')
 const form = reactive({ definitionId: null, code: '', name: '', remark: '', status: '' })
+provide('wfCode', computed(() => form.code))
 const graph = ref(emptyGraph())
 const canvasRef = ref(null)
 const fileRef = ref(null)
