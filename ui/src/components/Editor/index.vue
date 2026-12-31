@@ -36,12 +36,22 @@ import { getToken } from "@/utils/auth"
 const { proxy } = getCurrentInstance()
 
 const quillEditorRef = ref()
-const uploadUrl = ref(import.meta.env.VITE_APP_BASE_API + "/common/upload") // 上傳的圖片伺服器地址
+const uploadUrl = computed(() => import.meta.env.VITE_APP_BASE_API + props.action) // 上傳的圖片伺服器地址
 const headers = ref({
   Authorization: "Bearer " + getToken()
 })
 
 const props = defineProps({
+  /* 圖片上傳的 API 路徑（預設是核心的 /common/upload）；自訂時搭配 imageUrl 取出圖片網址 */
+  action: {
+    type: String,
+    default: "/common/upload"
+  },
+  /* 由上傳回應取出要插入的圖片網址（預設：核心 API 的 fileName 加上 API 前綴） */
+  imageUrl: {
+    type: Function,
+    default: (res) => import.meta.env.VITE_APP_BASE_API + res.fileName
+  },
   /* 編輯器的內容 */
   modelValue: {
     type: String
@@ -178,7 +188,7 @@ function handleUploadSuccess(res, file) {
     // 獲取游標位置
     let length = quill.selection.savedRange.index
     // 插入圖片，res.url為伺服器返回的圖片連結地址
-    quill.insertEmbed(length, "image", import.meta.env.VITE_APP_BASE_API + res.fileName)
+    quill.insertEmbed(length, "image", props.imageUrl(res))
     // 調整游標到最後
     quill.setSelection(length + 1)
   } else {

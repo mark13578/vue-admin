@@ -143,7 +143,7 @@ $env:Cache__RedisConnection="localhost:6379"
 
 ## 部落格（選用）
 
-`extensions/MarkKe.Blog` 是選用的擴充模組：後台管理文章（Markdown）、分類、標籤與留言審核，前台是免登入的公開頁面 `/blog/{租戶代碼}`，每個租戶各有一份。安裝方式、安全規則與限制見 [docs/blog.md](docs/blog.md)。
+`extensions/MarkKe.Blog` 是選用的擴充模組：後台管理文章（Markdown 或富文本）、隨筆、分類、標籤、留言與留言板（含回覆、按讚）、友情連結與檔案，前台是免登入的公開頁面 `/blog/{租戶代碼}`，每個租戶各有一份。安裝方式、安全規則與限制見 [docs/blog.md](docs/blog.md)。
 
 ## 通知引擎
 

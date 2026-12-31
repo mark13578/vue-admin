@@ -67,7 +67,7 @@ public class BlogPublicController : ControllerBase
     public async Task<IActionResult> Index(string tenant, string? q, long? category, long? tag, int page = 1)
     {
         var query = Published();
-        string? heading = null;
+        string? heading = null, catCover = null;
         if (!string.IsNullOrWhiteSpace(q))
         {
             q = q.Trim().Length > 50 ? q.Trim()[..50] : q.Trim();
@@ -77,7 +77,9 @@ public class BlogPublicController : ControllerBase
         if (category is not null)
         {
             query = query.Where(a => a.CategoryId == category);
-            heading = "分類：" + (await _db.Categories.Where(c => c.CategoryId == category).Select(c => c.CategoryName).FirstOrDefaultAsync() ?? "（不存在）");
+            var cat = await _db.Categories.AsNoTracking().FirstOrDefaultAsync(c => c.CategoryId == category);
+            heading = "分類：" + (cat?.CategoryName ?? "（不存在）");
+            if (cat?.Cover is { Length: > 0 } cv && MarkdownRenderer.IsSafe(cv)) catCover = cv;
         }
         if (tag is not null)
         {
@@ -89,15 +91,16 @@ public class BlogPublicController : ControllerBase
         page = Math.Max(page, 1);
         var total = await query.CountAsync();
         var rows = await query.OrderByDescending(a => a.Pinned).ThenByDescending(a => a.PublishTime).Skip((page - 1) * PageSize).Take(PageSize)
-            .Select(a => new { a.ArticleId, a.Title, a.Summary, a.Cover, a.Pinned, a.Views, a.PublishTime, a.CategoryId, Excerpt = a.Summary == null ? a.Content.Substring(0, Math.Min(a.Content.Length, 600)) : "" }).ToListAsync();
+            .Select(a => new { a.ArticleId, a.Title, a.Summary, a.Cover, a.Pinned, a.Views, a.PublishTime, a.CategoryId, a.ContentType, Excerpt = a.Summary == null ? a.Content.Substring(0, Math.Min(a.Content.Length, 1200)) : "" }).ToListAsync();
         var catNames = await _db.Categories.AsNoTracking().ToDictionaryAsync(c => c.CategoryId, c => c.CategoryName);
 
         var sb = new StringBuilder();
         if (heading is not null) sb.Append($"<h2 class=\"heading\">{E(heading)}</h2>");
+        if (catCover is not null) sb.Append($"<img class=\"cover\" src=\"{E(catCover)}\" alt=\"\">");
         if (rows.Count == 0) sb.Append("<p class=\"empty\">還沒有文章。</p>");
         foreach (var a in rows)
         {
-            var summary = a.Summary ?? MarkdownRenderer.ToPlainText(a.Excerpt);
+            var summary = a.Summary ?? MarkdownRenderer.ToPlainText(a.Excerpt, 160, a.ContentType);
             sb.Append("<article class=\"card\">");
             if (!string.IsNullOrEmpty(a.Cover) && MarkdownRenderer.IsSafe(a.Cover)) sb.Append($"<a href=\"{Base}/post/{a.ArticleId}\"><img class=\"cover\" src=\"{E(a.Cover)}\" alt=\"\" loading=\"lazy\"></a>");
             sb.Append($"<h2><a href=\"{Base}/post/{a.ArticleId}\">{(a.Pinned ? "<span class=\"pin\">置頂</span>" : "")}{E(a.Title)}</a></h2>");
@@ -122,7 +125,7 @@ public class BlogPublicController : ControllerBase
     }
 
     [HttpGet("{tenant}/post/{id:long}")]
-    public async Task<IActionResult> Post(string tenant, long id, string? msg)
+    public async Task<IActionResult> Post(string tenant, long id, string? msg, long? reply)
     {
         var a = await Published().FirstOrDefaultAsync(x => x.ArticleId == id);
         if (a is null) return NotFound();
@@ -131,29 +134,141 @@ public class BlogPublicController : ControllerBase
 
         var tags = await (from at in _db.ArticleTags.AsNoTracking() join t in _db.Tags on at.TagId equals t.TagId where at.ArticleId == id orderby t.TagName select new { t.TagId, t.TagName }).ToListAsync();
         var cat = a.CategoryId is null ? null : await _db.Categories.AsNoTracking().FirstOrDefaultAsync(c => c.CategoryId == a.CategoryId);
-        var comments = await _db.Comments.AsNoTracking().Where(c => c.ArticleId == id && c.Status == "1").OrderBy(c => c.CommentId).ToListAsync();
 
         var sb = new StringBuilder("<article class=\"post\">");
         sb.Append($"<h1>{E(a.Title)}</h1><div class=\"meta\">{Date(a.PublishTime)}");
         if (cat is not null) sb.Append($" · <a href=\"{Base}?category={cat.CategoryId}\">{E(cat.CategoryName)}</a>");
         sb.Append($" · {a.Views} 次瀏覽</div>");
         if (!string.IsNullOrEmpty(a.Cover) && MarkdownRenderer.IsSafe(a.Cover)) sb.Append($"<img class=\"cover\" src=\"{E(a.Cover)}\" alt=\"\">");
-        sb.Append("<div class=\"content\">").Append(MarkdownRenderer.ToHtml(a.Content)).Append("</div>");
+        sb.Append("<div class=\"content\">").Append(MarkdownRenderer.ToHtml(a.Content, a.ContentType)).Append("</div>");
+        var files = BlogJson.Attachments(a.Attachments);
+        if (files.Count > 0)
+            sb.Append("<div class=\"files\"><h4>附件</h4><ul>").Append(string.Concat(files.Select(f => $"<li><a href=\"{E(f.Url)}\" download rel=\"nofollow\">{E(f.Name)}</a></li>"))).Append("</ul></div>");
         if (tags.Count > 0) sb.Append("<div class=\"tags\">").Append(string.Concat(tags.Select(t => $"<a href=\"{Base}?tag={t.TagId}\">#{E(t.TagName)}</a>"))).Append("</div>");
-        sb.Append("</article><section id=\"comments\"><h3>留言（" + comments.Count + "）</h3>");
-        foreach (var c in comments)
-            sb.Append($"<div class=\"comment\"><b>{E(c.Nickname)}</b> <span class=\"meta\">{Date(c.CreateTime)}</span><p>{E(c.Content).Replace("\n", "<br>")}</p></div>");
+        sb.Append("</article>");
+        sb.Append(await CommentSectionAsync(id, $"{Base}/post/{id}", $"{Base}/post/{id}/comment", a.AllowComment, msg, reply, newestFirst: false, page: 1, paged: false));
+        return Html(await LayoutAsync(a.Title, sb.ToString(), null, a.Summary ?? MarkdownRenderer.ToPlainText(a.Content, 160, a.ContentType)));
+    }
+
+    [HttpPost("{tenant}/post/{id:long}/comment")]
+    [Consumes("application/x-www-form-urlencoded")]
+    public async Task<IActionResult> Comment(string tenant, long id, [FromForm] string? nickname, [FromForm] string? email, [FromForm] string? content, [FromForm] string? website, [FromForm] long? parentId)
+    {
+        var a = await Published().FirstOrDefaultAsync(x => x.ArticleId == id);
+        if (a is null) return NotFound();
+        var msg = a.AllowComment ? await SaveCommentAsync(id, parentId, nickname, email, content, website) : "invalid";
+        return Redirect($"{Base}/post/{id}?msg={msg}#comments");
+    }
+
+    // ------------------------------------------------------------ 留言板（用 article_id = 0 的留言實作，審核、回覆、按讚與文章留言完全相同）
+    [HttpGet("{tenant}/guestbook")]
+    public async Task<IActionResult> Guestbook(string tenant, string? msg, long? reply, int page = 1)
+    {
+        var body = "<h2 class=\"heading\">留言板</h2><p class=\"meta\">歡迎留下你的想法。</p>"
+                   + await CommentSectionAsync(0, $"{Base}/guestbook", $"{Base}/guestbook/comment", true, msg, reply, newestFirst: true, page: Math.Max(page, 1), paged: true);
+        return Html(await LayoutAsync("留言板", body, null));
+    }
+
+    [HttpPost("{tenant}/guestbook/comment")]
+    [Consumes("application/x-www-form-urlencoded")]
+    public async Task<IActionResult> GuestbookComment(string tenant, [FromForm] string? nickname, [FromForm] string? email, [FromForm] string? content, [FromForm] string? website, [FromForm] long? parentId)
+        => Redirect($"{Base}/guestbook?msg={await SaveCommentAsync(0, parentId, nickname, email, content, website)}#comments");
+
+    /// <summary>新增留言或回覆；回傳要帶回頁面的訊息代碼。</summary>
+    private async Task<string> SaveCommentAsync(long articleId, long? parentId, string? nickname, string? email, string? content, string? website)
+    {
+        if (!string.IsNullOrEmpty(website)) return "ok";                              // 蜜罐被填：假裝成功，不寫入
+        nickname = nickname?.Trim(); content = content?.Trim(); email = email?.Trim();
+        if (string.IsNullOrEmpty(nickname) || nickname.Length > 50 || string.IsNullOrEmpty(content) || content.Length > 1000 || email is { Length: > 100 }) return "invalid";
+
+        BlogComment? parent = null;
+        if (parentId is not null)
+        {
+            parent = await _db.Comments.AsNoTracking().FirstOrDefaultAsync(c => c.CommentId == parentId && c.ArticleId == articleId && c.Status == "1");
+            if (parent is null) return "invalid";                                      // 只能回覆同一處、已顯示的留言
+        }
+
+        // 同一個 IP 10 分鐘內最多 5 則
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var key = $"blog:comment:{Tenant.TenantId}:{ip}";
+        var count = await _cache.GetAsync<int?>(key) ?? 0;
+        if (count >= 5) return "toomany";
+        await _cache.SetAsync(key, count + 1, TimeSpan.FromMinutes(10));
+
+        _db.Comments.Add(new BlogComment
+        {
+            ArticleId = articleId, ParentId = parent?.CommentId, MainId = parent is null ? null : parent.MainId ?? parent.CommentId,
+            Nickname = nickname, Email = string.IsNullOrEmpty(email) ? null : email, Content = content, Ip = ip, Status = _requireApproval ? "0" : "1"
+        });
+        await _db.SaveChangesAsync();
+        return _requireApproval ? "pending" : "ok";
+    }
+
+    /// <summary>按讚：不需登入，同一個 IP 對同一則留言 24 小時內只算一次。</summary>
+    [HttpPost("{tenant}/like/{id:long}")]
+    public async Task<IActionResult> Like(string tenant, long id)
+    {
+        var c = await _db.Comments.AsNoTracking().FirstOrDefaultAsync(x => x.CommentId == id && x.Status == "1");
+        if (c is null) return NotFound();
+        var back = c.ArticleId == 0 ? $"{Base}/guestbook" : $"{Base}/post/{c.ArticleId}";
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var key = $"blog:like:{Tenant.TenantId}:{id}:{ip}";
+        if (await _cache.ExistsAsync(key)) return Redirect($"{back}?msg=liked#c{id}");
+        await _cache.SetAsync(key, 1, TimeSpan.FromHours(24));
+        await _db.Comments.Where(x => x.CommentId == id).ExecuteUpdateAsync(s => s.SetProperty(x => x.LikeNum, x => x.LikeNum + 1));
+        return Redirect($"{back}#c{id}");
+    }
+
+    /// <summary>留言區塊（文章與留言板共用）：巢狀回覆、按讚、站長標記、留言表單。</summary>
+    private async Task<string> CommentSectionAsync(long articleId, string pageUrl, string postUrl, bool allow, string? msg, long? reply, bool newestFirst, int page, bool paged)
+    {
+        var all = await _db.Comments.AsNoTracking().Where(c => c.ArticleId == articleId && c.Status == "1").OrderBy(c => c.CommentId).Take(2000).ToListAsync();
+        var tops = all.Where(c => c.ParentId is null).ToList();
+        if (newestFirst) tops.Reverse();
+        var totalTop = tops.Count;
+        if (paged) tops = tops.Skip((page - 1) * PageSize).Take(PageSize).ToList();
+        var names = all.ToDictionary(c => c.CommentId, c => c.Nickname);
+
+        var sb = new StringBuilder($"<section id=\"comments\"><h3>留言（{all.Count}）</h3>");
+        void Item(BlogComment c, bool isReply)
+        {
+            sb.Append($"<div class=\"comment{(isReply ? " reply" : "")}\" id=\"c{c.CommentId}\"><b>{E(c.Nickname)}</b>{(c.IsAuthor ? " <span class=\"pin author\">站長</span>" : "")} <span class=\"meta\">{Date(c.CreateTime)}</span>");
+            if (isReply && c.ParentId is not null && c.ParentId != c.MainId && names.TryGetValue(c.ParentId.Value, out var pn)) sb.Append($"<div class=\"meta\">回覆 @{E(pn)}</div>");
+            sb.Append($"<p>{E(c.Content).Replace("\n", "<br>")}</p><div class=\"actions\"><form method=\"post\" action=\"{Base}/like/{c.CommentId}\"><button class=\"like\">👍 {c.LikeNum}</button></form>");
+            if (allow) sb.Append($"<a href=\"{pageUrl}?reply={c.CommentId}#cform\">回覆</a>");
+            sb.Append("</div></div>");                                                 // 關閉 actions 與這則留言
+        }
+        foreach (var top in tops)
+        {
+            sb.Append("<div class=\"thread\">");                                     // 一則頂層留言與它底下的所有回覆
+            Item(top, false);
+            foreach (var r in all.Where(x => x.MainId == top.CommentId)) Item(r, true);
+            sb.Append("</div>");
+        }
+        if (totalTop == 0) sb.Append("<p class=\"meta\">還沒有留言，來當第一個吧。</p>");
+        if (paged && totalTop > PageSize)
+        {
+            var pages = (int)Math.Ceiling(totalTop / (double)PageSize);
+            sb.Append("<nav class=\"pager\">");
+            if (page > 1) sb.Append($"<a href=\"{pageUrl}?page={page - 1}#comments\">« 上一頁</a>");
+            sb.Append($"<span>第 {page} / {pages} 頁</span>");
+            if (page < pages) sb.Append($"<a href=\"{pageUrl}?page={page + 1}#comments\">下一頁 »</a>");
+            sb.Append("</nav>");
+        }
         sb.Append(msg switch
         {
             "ok" => "<p class=\"notice ok\">留言已送出，謝謝。</p>",
             "pending" => "<p class=\"notice ok\">留言已送出，審核通過後會顯示。</p>",
             "toomany" => "<p class=\"notice err\">留言太頻繁，請稍後再試。</p>",
             "invalid" => "<p class=\"notice err\">請填寫暱稱與留言內容（暱稱最長 50 字、留言最長 1000 字）。</p>",
+            "liked" => "<p class=\"notice ok\">你已經按過讚了。</p>",
             _ => ""
         });
-        if (a.AllowComment)
+        if (allow)
         {
-            sb.Append($"<form method=\"post\" action=\"{Base}/post/{id}/comment\" class=\"cform\">");
+            var target = reply is null ? null : all.FirstOrDefault(c => c.CommentId == reply);
+            sb.Append($"<form method=\"post\" action=\"{postUrl}\" class=\"cform\" id=\"cform\">");
+            if (target is not null) sb.Append($"<div class=\"meta\">回覆 @{E(target.Nickname)} <a href=\"{pageUrl}#cform\">取消回覆</a></div><input type=\"hidden\" name=\"parentId\" value=\"{target.CommentId}\">");
             sb.Append("<input name=\"nickname\" maxlength=\"50\" placeholder=\"暱稱\" required>");
             sb.Append("<input name=\"email\" type=\"email\" maxlength=\"100\" placeholder=\"電子郵件（選填，不會公開）\">");
             sb.Append("<textarea name=\"content\" maxlength=\"1000\" rows=\"4\" placeholder=\"留言內容\" required></textarea>");
@@ -161,48 +276,45 @@ public class BlogPublicController : ControllerBase
             sb.Append("<button>送出留言</button>").Append(_requireApproval ? "<span class=\"meta\"> 留言需經審核才會顯示</span>" : "").Append("</form>");
         }
         else sb.Append("<p class=\"meta\">這篇文章已關閉留言。</p>");
-        sb.Append("</section>");
-        return Html(await LayoutAsync(a.Title, sb.ToString(), null, a.Summary ?? MarkdownRenderer.ToPlainText(a.Content)));
+        return sb.Append("</section>").ToString();
     }
 
-    [HttpPost("{tenant}/post/{id:long}/comment")]
-    [Consumes("application/x-www-form-urlencoded")]
-    public async Task<IActionResult> Comment(string tenant, long id, [FromForm] string? nickname, [FromForm] string? email, [FromForm] string? content, [FromForm] string? website)
+    // ------------------------------------------------------------ 隨筆
+    [HttpGet("{tenant}/essays")]
+    public async Task<IActionResult> Essays(string tenant, int page = 1)
     {
-        var a = await Published().FirstOrDefaultAsync(x => x.ArticleId == id);
-        if (a is null) return NotFound();
-        string Back(string m) => $"{Base}/post/{id}?msg={m}#comments";
-        if (!a.AllowComment) return Redirect(Back("invalid"));
-        if (!string.IsNullOrEmpty(website)) return Redirect(Back("ok"));              // 蜜罐被填：假裝成功，不寫入
-
-        nickname = nickname?.Trim(); content = content?.Trim(); email = email?.Trim();
-        if (string.IsNullOrEmpty(nickname) || nickname.Length > 50 || string.IsNullOrEmpty(content) || content.Length > 1000 || (email is { Length: > 100 }))
-            return Redirect(Back("invalid"));
-
-        // 同一個 IP 10 分鐘內最多 5 則
-        var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        var key = $"blog:comment:{Tenant.TenantId}:{ip}";
-        var count = await _cache.GetAsync<int?>(key) ?? 0;
-        if (count >= 5) return Redirect(Back("toomany"));
-        await _cache.SetAsync(key, count + 1, TimeSpan.FromMinutes(10));
-
-        _db.Comments.Add(new BlogComment { ArticleId = id, Nickname = nickname, Email = string.IsNullOrEmpty(email) ? null : email, Content = content, Ip = ip, Status = _requireApproval ? "0" : "1" });
-        await _db.SaveChangesAsync();
-        return Redirect(Back(_requireApproval ? "pending" : "ok"));
+        page = Math.Max(page, 1);
+        var query = _db.Essays.AsNoTracking().Where(e => e.Status == "1");
+        var total = await query.CountAsync();
+        var rows = await query.OrderByDescending(e => e.Pinned).ThenByDescending(e => e.PublishTime).Skip((page - 1) * PageSize).Take(PageSize).ToListAsync();
+        var sb = new StringBuilder("<h2 class=\"heading\">隨筆</h2>");
+        if (rows.Count == 0) sb.Append("<p class=\"empty\">還沒有隨筆。</p>");
+        foreach (var e in rows)
+            sb.Append($"<article class=\"card essay\"><div class=\"meta\">{(e.Pinned ? "<span class=\"pin\">置頂</span>" : "")}{Date(e.PublishTime)}</div><div class=\"content\">{MarkdownRenderer.ToHtml(e.Content)}</div></article>");
+        var pages = (int)Math.Ceiling(total / (double)PageSize);
+        if (pages > 1)
+        {
+            sb.Append("<nav class=\"pager\">");
+            if (page > 1) sb.Append($"<a href=\"{Base}/essays?page={page - 1}\">« 上一頁</a>");
+            sb.Append($"<span>第 {page} / {pages} 頁</span>");
+            if (page < pages) sb.Append($"<a href=\"{Base}/essays?page={page + 1}\">下一頁 »</a>");
+            sb.Append("</nav>");
+        }
+        return Html(await LayoutAsync("隨筆", sb.ToString(), null));
     }
 
     [HttpGet("{tenant}/feed.xml")]
     public async Task<IActionResult> Feed(string tenant)
     {
         var rows = await Published().OrderByDescending(a => a.PublishTime).Take(20)
-            .Select(a => new { a.ArticleId, a.Title, a.Summary, a.PublishTime, Excerpt = a.Summary == null ? a.Content.Substring(0, Math.Min(a.Content.Length, 600)) : "" }).ToListAsync();
+            .Select(a => new { a.ArticleId, a.Title, a.Summary, a.PublishTime, a.ContentType, Excerpt = a.Summary == null ? a.Content.Substring(0, Math.Min(a.Content.Length, 1200)) : "" }).ToListAsync();
         var origin = $"{Request.Scheme}://{Request.Host}";
         var channel = new XElement("channel", new XElement("title", Tenant.TenantName), new XElement("link", origin + Base), new XElement("description", Tenant.TenantName + " 的部落格"));
         foreach (var a in rows)
             channel.Add(new XElement("item", new XElement("title", a.Title), new XElement("link", $"{origin}{Base}/post/{a.ArticleId}"),
                 new XElement("guid", $"{origin}{Base}/post/{a.ArticleId}"),
                 new XElement("pubDate", (a.PublishTime ?? DateTime.UtcNow).ToString("R", CultureInfo.InvariantCulture)),
-                new XElement("description", a.Summary ?? MarkdownRenderer.ToPlainText(a.Excerpt))));
+                new XElement("description", a.Summary ?? MarkdownRenderer.ToPlainText(a.Excerpt, 160, a.ContentType))));
         var xml = new XDocument(new XDeclaration("1.0", "utf-8", null), new XElement("rss", new XAttribute("version", "2.0"), channel));
         return Content(xml.Declaration + "\n" + xml.Root, "application/rss+xml; charset=utf-8");
     }
@@ -220,6 +332,7 @@ public class BlogPublicController : ControllerBase
                          .OrderBy(c => c.OrderNum).ThenBy(c => c.CategoryId).ToListAsync();
         var tags = await (from t in _db.Tags.AsNoTracking()
                           select new { t.TagId, t.TagName, N = _db.ArticleTags.Count(x => x.TagId == t.TagId) }).Where(t => t.N > 0).OrderByDescending(t => t.N).Take(30).ToListAsync();
+        var links = await _db.Links.AsNoTracking().Where(l => l.Status == "0").OrderBy(l => l.OrderNum).ThenBy(l => l.LinkId).Take(50).ToListAsync();
         var site = Tenant.TenantName;
         var sb = new StringBuilder();
         sb.Append("<!DOCTYPE html><html lang=\"zh-Hant\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
@@ -227,10 +340,15 @@ public class BlogPublicController : ControllerBase
         if (!string.IsNullOrWhiteSpace(description)) sb.Append($"<meta name=\"description\" content=\"{E(description.Length > 160 ? description[..160] : description)}\">");
         sb.Append($"<link rel=\"alternate\" type=\"application/rss+xml\" title=\"{E(site)}\" href=\"{Base}/feed.xml\"><style>{Css}</style></head><body>");
         sb.Append($"<header><div class=\"wrap\"><a class=\"brand\" href=\"{Base}\">{E(site)}</a>");
+        sb.Append($"<nav class=\"nav\"><a href=\"{Base}\">首頁</a><a href=\"{Base}/essays\">隨筆</a><a href=\"{Base}/guestbook\">留言板</a></nav>");
         sb.Append($"<form action=\"{Base}\" method=\"get\"><input name=\"q\" value=\"{E(q)}\" placeholder=\"搜尋文章\"></form></div></header>");
         sb.Append("<div class=\"wrap layout\"><main>").Append(body).Append("</main><aside>");
         if (cats.Count > 0) sb.Append("<h4>分類</h4><ul>").Append(string.Concat(cats.Select(c => $"<li><a href=\"{Base}?category={c.CategoryId}\">{E(c.CategoryName)}</a> <span>{c.N}</span></li>"))).Append("</ul>");
         if (tags.Count > 0) sb.Append("<h4>標籤</h4><div class=\"tags\">").Append(string.Concat(tags.Select(t => $"<a href=\"{Base}?tag={t.TagId}\">#{E(t.TagName)}</a>"))).Append("</div>");
+        if (links.Count > 0)
+            sb.Append("<h4>友情連結</h4><ul class=\"links\">").Append(string.Concat(links.Select(l =>
+                $"<li><a href=\"{E(l.Url)}\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" title=\"{E(l.Description)}\">"
+                + (!string.IsNullOrEmpty(l.Logo) && MarkdownRenderer.IsSafe(l.Logo) ? $"<img src=\"{E(l.Logo)}\" alt=\"\" loading=\"lazy\"> " : "") + E(l.LinkName) + "</a></li>"))).Append("</ul>");
         sb.Append($"<h4>訂閱</h4><p><a href=\"{Base}/feed.xml\">RSS</a></p></aside></div>");
         sb.Append($"<footer>© {DateTime.Now.Year} {E(site)}</footer></body></html>");
         return sb.ToString();
@@ -253,6 +371,12 @@ public class BlogPublicController : ControllerBase
         .comment{border-top:1px solid #eef0f2;padding:10px 0}.comment p{margin:4px 0}.cform{display:grid;gap:8px;margin-top:12px}
         .cform input,.cform textarea{padding:8px 12px;border:1px solid #d5d9de;border-radius:6px;font:inherit;width:100%}.cform button{justify-self:start;background:#2f6fed;color:#fff;border:0;border-radius:6px;padding:8px 20px;cursor:pointer}
         .hp{position:absolute;left:-9999px;height:0;opacity:0}.notice{padding:8px 12px;border-radius:6px}.ok{background:#e8f6ee;color:#1e7e4a}.err{background:#fdeceb;color:#c0392b}
+        .nav{display:flex;gap:16px;flex:1;margin-left:20px}.nav a{color:#566573}.essay .content{margin-top:6px}.thread{border-top:1px solid #eef0f2;padding:6px 0}
+        .comment.reply{margin-left:28px;border-left:3px solid #eef0f2;padding-left:12px}.comment{border:0;padding:6px 0}.actions{display:flex;gap:14px;align-items:center;font-size:13px}
+        .actions form{margin:0}.like{background:none;border:1px solid #d5d9de;border-radius:12px;padding:0 10px;cursor:pointer;color:#566573}.author{background:#2f6fed}
+        .links{list-style:none;padding:0;margin:0}.links li{margin:4px 0}.links img{width:16px;height:16px;vertical-align:-3px;border-radius:3px}.files ul{padding-left:20px}
+        .ql-align-center{text-align:center}.ql-align-right{text-align:right}.ql-align-justify{text-align:justify}
+        .ql-indent-1{padding-left:3em}.ql-indent-2{padding-left:6em}.ql-indent-3{padding-left:9em}.ql-size-large{font-size:1.4em}.ql-size-huge{font-size:2em}.ql-size-small{font-size:.8em}
         footer{text-align:center;color:#98a2ad;padding:20px;font-size:13px}@media(max-width:760px){.layout{flex-direction:column}aside{width:100%}}
         """;
 }

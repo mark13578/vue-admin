@@ -1,6 +1,9 @@
 <template>
   <div class="app-container">
     <el-form :model="queryParams" ref="queryRef" :inline="true">
+      <el-form-item label="來源" prop="scope">
+        <el-select v-model="queryParams.scope" clearable placeholder="全部" style="width: 130px"><el-option label="文章留言" value="article" /><el-option label="留言板" value="board" /></el-select>
+      </el-form-item>
       <el-form-item label="狀態" prop="status">
         <el-select v-model="queryParams.status" clearable placeholder="全部" style="width: 130px"><el-option label="待審核" value="0" /><el-option label="已顯示" value="1" /></el-select>
       </el-form-item>
@@ -15,26 +18,39 @@
       <el-table-column type="selection" width="55" align="center" />
       <el-table-column label="文章" prop="articleTitle" width="200" :show-overflow-tooltip="true" />
       <el-table-column label="暱稱" prop="nickname" width="120" :show-overflow-tooltip="true" />
-      <el-table-column label="留言內容" prop="content" :show-overflow-tooltip="true" />
+      <el-table-column label="留言內容" :show-overflow-tooltip="true"><template #default="s"><el-tag v-if="s.row.isAuthor" size="small" class="mr4">站長</el-tag><el-tag v-if="s.row.parentId" size="small" type="info" class="mr4">回覆</el-tag>{{ s.row.content }}</template></el-table-column>
+      <el-table-column label="讚" prop="likeNum" align="center" width="60" />
       <el-table-column label="IP" prop="ip" width="130" />
       <el-table-column label="狀態" align="center" width="90"><template #default="s"><el-tag :type="s.row.status === '1' ? 'success' : 'warning'">{{ s.row.status === '1' ? '已顯示' : '待審核' }}</el-tag></template></el-table-column>
       <el-table-column label="時間" width="170" align="center"><template #default="s">{{ parseTime(s.row.createTime) }}</template></el-table-column>
-      <el-table-column label="操作" align="center" width="150">
+      <el-table-column label="操作" align="center" width="200">
         <template #default="s">
+          <el-button link type="primary" @click="openReply(s.row)" v-hasPermi="['blog:comment:edit']">回覆</el-button>
           <el-button v-if="s.row.status === '0'" link type="primary" @click="handleApprove(s.row)" v-hasPermi="['blog:comment:edit']">通過</el-button>
           <el-button link type="primary" @click="handleDelete(s.row)" v-hasPermi="['blog:comment:remove']">刪除</el-button>
         </template>
       </el-table-column>
     </el-table>
     <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" @pagination="getList" />
+    <el-dialog title="站長回覆" v-model="replyOpen" width="480px" append-to-body>
+      <div class="quote">{{ replyTarget?.nickname }}：{{ replyTarget?.content }}</div>
+      <el-input v-model="replyText" type="textarea" :rows="4" maxlength="1000" show-word-limit placeholder="回覆內容（送出後直接顯示在前台，並標示為站長）" />
+      <template #footer><el-button type="primary" @click="submitReply">送 出</el-button><el-button @click="replyOpen = false">取 消</el-button></template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup name="BlogComment">
-import { listComment, approveComment, delComment } from "@/api/custom/blog"
+import { listComment, approveComment, delComment, replyComment } from "@/api/custom/blog"
 const { proxy } = getCurrentInstance()
 const list = ref([]); const loading = ref(true); const ids = ref([]); const multiple = ref(true); const total = ref(0)
-const queryParams = ref({ pageNum: 1, pageSize: 10, status: "0", keyword: undefined })
+const queryParams = ref({ pageNum: 1, pageSize: 10, status: "0", keyword: undefined, scope: undefined })
+const replyOpen = ref(false); const replyTarget = ref(null); const replyText = ref("")
+function openReply(row) { replyTarget.value = row; replyText.value = ""; replyOpen.value = true }
+function submitReply() {
+  if (!replyText.value.trim()) return proxy.$modal.msgError("請輸入回覆內容")
+  replyComment({ parentId: replyTarget.value.commentId, content: replyText.value }).then(() => { proxy.$modal.msgSuccess("已回覆"); replyOpen.value = false; getList() })
+}
 function getList() { loading.value = true; listComment(queryParams.value).then(r => { list.value = r.rows; total.value = r.total }).finally(() => loading.value = false) }
 function handleQuery() { queryParams.value.pageNum = 1; getList() }
 function resetQuery() { proxy.resetForm("queryRef"); queryParams.value.status = "0"; handleQuery() }
@@ -46,3 +62,8 @@ function handleDelete(row) {
 }
 getList()
 </script>
+
+<style scoped>
+.mr4 { margin-right: 4px; }
+.quote { background: #f5f7fa; border-left: 3px solid #dcdfe6; padding: 8px 12px; margin-bottom: 10px; color: #606266; }
+</style>

@@ -17,6 +17,8 @@ public class BlogCategory : BlogEntity
 {
     [Key, Column("category_id")] public long CategoryId { get; set; }
     [Column("category_name"), MaxLength(50)] public string CategoryName { get; set; } = "";
+    /// <summary>分類圖片網址（選填）。</summary>
+    [Column("cover"), MaxLength(500)] public string? Cover { get; set; }
     [Column("order_num")] public int OrderNum { get; set; }
 }
 
@@ -33,8 +35,12 @@ public class BlogArticle : BlogEntity
     [Key, Column("article_id")] public long ArticleId { get; set; }
     [Column("title"), MaxLength(200)] public string Title { get; set; } = "";
     [Column("summary"), MaxLength(500)] public string? Summary { get; set; }
-    /// <summary>Markdown 原文。</summary>
+    /// <summary>內容：<see cref="ContentType"/> 為 md 時是 Markdown 原文，html 時是富文本編輯器產生的 HTML（輸出時一律過濾）。</summary>
     [Column("content")] public string Content { get; set; } = "";
+    /// <summary>md 或 html。</summary>
+    [Column("content_type"), MaxLength(8)] public string ContentType { get; set; } = "md";
+    /// <summary>附件，JSON 陣列：[{"name":"…","url":"…"}]。</summary>
+    [Column("attachments"), MaxLength(2000)] public string? Attachments { get; set; }
     [Column("cover"), MaxLength(500)] public string? Cover { get; set; }
     [Column("category_id")] public long? CategoryId { get; set; }
     /// <summary>0 草稿、1 已發布。</summary>
@@ -65,5 +71,47 @@ public class BlogComment
     [Column("ip"), MaxLength(64)] public string? Ip { get; set; }
     /// <summary>0 待審核、1 已顯示。</summary>
     [Column("status"), MaxLength(1)] public string Status { get; set; } = "0";
+    /// <summary>回覆哪一則（空值 = 頂層）。</summary>
+    [Column("parent_id")] public long? ParentId { get; set; }
+    /// <summary>所屬的頂層留言（回覆的回覆都歸到同一則底下）。</summary>
+    [Column("main_id")] public long? MainId { get; set; }
+    [Column("like_num")] public int LikeNum { get; set; }
+    /// <summary>站長回覆。</summary>
+    [Column("is_author")] public bool IsAuthor { get; set; }
     [Column("create_time")] public DateTime? CreateTime { get; set; }
+}
+
+/// <summary>隨筆：短篇的日常記錄，用 Markdown 撰寫，前台以時間軸顯示。</summary>
+[Table("blog_essay")]
+public class BlogEssay : BlogEntity
+{
+    [Key, Column("essay_id")] public long EssayId { get; set; }
+    [Column("content"), MaxLength(4000)] public string Content { get; set; } = "";
+    [Column("status"), MaxLength(1)] public string Status { get; set; } = "1";
+    [Column("pinned")] public bool Pinned { get; set; }
+    [Column("publish_time")] public DateTime? PublishTime { get; set; }
+}
+
+/// <summary>友情連結。</summary>
+[Table("blog_link")]
+public class BlogLink : BlogEntity
+{
+    [Key, Column("link_id")] public long LinkId { get; set; }
+    [Column("link_name"), MaxLength(50)] public string LinkName { get; set; } = "";
+    [Column("url"), MaxLength(500)] public string Url { get; set; } = "";
+    [Column("logo"), MaxLength(500)] public string? Logo { get; set; }
+    [Column("description"), MaxLength(200)] public string? Description { get; set; }
+    [Column("order_num")] public int OrderNum { get; set; }
+    [Column("status"), MaxLength(1)] public string Status { get; set; } = "0";
+}
+
+/// <summary>上傳的檔案（圖片、附件）。</summary>
+[Table("blog_file")]
+public class BlogFile : BlogEntity
+{
+    [Key, Column("file_id")] public long FileId { get; set; }
+    [Column("file_name"), MaxLength(200)] public string FileName { get; set; } = "";
+    [Column("ext"), MaxLength(16)] public string Ext { get; set; } = "";
+    [Column("size")] public long Size { get; set; }
+    [Column("url"), MaxLength(500)] public string Url { get; set; } = "";
 }

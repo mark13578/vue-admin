@@ -51,14 +51,34 @@
           <el-select v-model="form.tagNames" multiple filterable allow-create default-first-option placeholder="選擇或直接輸入新標籤" style="width: 100%"><el-option v-for="t in tagList" :key="t" :label="t" :value="t" /></el-select>
         </el-form-item>
         <el-form-item label="摘要"><el-input v-model="form.summary" type="textarea" :rows="2" maxlength="500" placeholder="留空則自動取內文開頭" /></el-form-item>
-        <el-form-item label="封面網址"><el-input v-model="form.cover" placeholder="http(s):// 或站內路徑，例如 /prod-api/profile/upload/…（選填）" /></el-form-item>
+        <el-form-item label="封面">
+          <el-input v-model="form.cover" placeholder="貼上網址，或按右邊上傳圖片（選填）" style="width: calc(100% - 100px)" />
+          <el-upload :action="uploadAction" :headers="headers" :show-file-list="false" accept=".png,.jpg,.jpeg,.gif,.webp" :on-success="onCoverUploaded" style="margin-left: 8px"><el-button>上傳圖片</el-button></el-upload>
+        </el-form-item>
+        <el-form-item label="編輯器">
+          <el-radio-group v-model="form.contentType" @change="onTypeChange">
+            <el-radio-button value="md">Markdown</el-radio-button><el-radio-button value="html">富文本（所見即所得）</el-radio-button>
+          </el-radio-group>
+          <span class="hint">切換編輯器不會轉換內容，請在寫內容之前先決定。</span>
+        </el-form-item>
         <el-form-item label="內容" prop="content">
           <div style="width: 100%">
-            <el-radio-group v-model="mode" size="small" style="margin-bottom: 6px" @change="onMode">
-              <el-radio-button value="edit">編輯（Markdown）</el-radio-button><el-radio-button value="preview">預覽</el-radio-button>
-            </el-radio-group>
-            <el-input v-show="mode === 'edit'" v-model="form.content" type="textarea" :rows="16" placeholder="用 Markdown 撰寫：# 標題、**粗體**、[連結](https://…)、![圖片](網址)、``` 程式碼 ```" />
-            <div v-show="mode === 'preview'" class="preview" v-html="previewHtml" />
+            <template v-if="form.contentType === 'html'">
+              <Editor v-if="open" v-model="form.content" :min-height="320" :action="uploadPath" :image-url="(res) => res.data.url" />
+            </template>
+            <template v-else>
+              <el-radio-group v-model="mode" size="small" style="margin-bottom: 6px" @change="onMode">
+                <el-radio-button value="edit">編輯</el-radio-button><el-radio-button value="preview">預覽</el-radio-button>
+              </el-radio-group>
+              <el-input v-show="mode === 'edit'" v-model="form.content" type="textarea" :rows="16" placeholder="用 Markdown 撰寫：# 標題、**粗體**、[連結](https://…)、![圖片](網址)、``` 程式碼 ```" />
+              <div v-show="mode === 'preview'" class="preview" v-html="previewHtml" />
+            </template>
+          </div>
+        </el-form-item>
+        <el-form-item label="附件">
+          <div style="width: 100%">
+            <div v-for="(f, i) in form.attachments" :key="i" class="att"><el-link :href="f.url" target="_blank">{{ f.name }}</el-link><el-button link type="danger" @click="form.attachments.splice(i, 1)">移除</el-button></div>
+            <el-upload :action="uploadAction" :headers="headers" :show-file-list="false" :on-success="onAttachUploaded" :disabled="form.attachments.length >= 10"><el-button icon="Paperclip">上傳附件（最多 10 個）</el-button></el-upload>
           </div>
         </el-form-item>
         <el-row>
@@ -73,11 +93,16 @@
 </template>
 
 <script setup name="BlogArticle">
-import { listArticle, getArticle, addArticle, updateArticle, delArticle, previewArticle, categoryOptions, tagOptions, blogInfo } from "@/api/custom/blog"
+import { listArticle, getArticle, addArticle, updateArticle, delArticle, previewArticle, categoryOptions, tagOptions, blogInfo, blogUploadPath } from "@/api/custom/blog"
+import Editor from "@/components/Editor"
+import { getToken } from "@/utils/auth"
 const { proxy } = getCurrentInstance()
 const list = ref([]); const open = ref(false); const loading = ref(true); const ids = ref([])
 const single = ref(true); const multiple = ref(true); const total = ref(0); const title = ref("")
 const categories = ref([]); const tagList = ref([]); const mode = ref("edit"); const previewHtml = ref("")
+const uploadPath = blogUploadPath
+const uploadAction = import.meta.env.VITE_APP_BASE_API + blogUploadPath
+const headers = { Authorization: "Bearer " + getToken() }
 const publicUrl = ref(location.origin + "/blog/default")
 const data = reactive({
   form: {},
@@ -91,13 +116,16 @@ function getList() { loading.value = true; listArticle(queryParams.value).then(r
 function handleQuery() { queryParams.value.pageNum = 1; getList() }
 function resetQuery() { proxy.resetForm("queryRef"); handleQuery() }
 function handleSelectionChange(sel) { ids.value = sel.map(i => i.articleId); single.value = sel.length != 1; multiple.value = !sel.length }
-function reset() { form.value = { articleId: undefined, title: "", summary: "", content: "", cover: "", categoryId: undefined, status: "0", pinned: false, allowComment: true, tagNames: [] }; mode.value = "edit"; proxy.resetForm("formRef") }
+function reset() { form.value = { articleId: undefined, title: "", summary: "", content: "", cover: "", categoryId: undefined, status: "0", pinned: false, allowComment: true, tagNames: [], contentType: "md", attachments: [] }; mode.value = "edit"; proxy.resetForm("formRef") }
 function loadOptions() { categoryOptions().then(r => categories.value = r.data); tagOptions().then(r => tagList.value = r.data) }
-function onMode(v) { if (v === "preview") previewArticle(form.value.content).then(r => previewHtml.value = r.data) }
+function onMode(v) { if (v === "preview") previewArticle(form.value.content, "md").then(r => previewHtml.value = r.data) }
+function onTypeChange() { if (!form.value.articleId) form.value.content = "" }
+function onCoverUploaded(res) { if (res.code === 200) form.value.cover = res.data.url; else proxy.$modal.msgError(res.msg || "上傳失敗") }
+function onAttachUploaded(res) { if (res.code === 200) form.value.attachments.push({ name: res.data.fileName, url: res.data.url }); else proxy.$modal.msgError(res.msg || "上傳失敗") }
 function handleAdd() { reset(); loadOptions(); open.value = true; title.value = "新增文章" }
 function handleUpdate(row) {
   reset(); loadOptions()
-  getArticle(row?.articleId || ids.value[0]).then(r => { form.value = r.data; open.value = true; title.value = "修改文章" })
+  getArticle(row?.articleId || ids.value[0]).then(r => { form.value = { ...r.data, attachments: r.data.attachments || [] }; open.value = true; title.value = "修改文章" })
 }
 function submitForm() {
   proxy.$refs["formRef"].validate(valid => {
@@ -117,6 +145,8 @@ getList()
 
 <style scoped>
 .mr4 { margin-right: 4px; }
+.hint { margin-left: 10px; color: #909399; font-size: 12px; }
+.att { display: flex; justify-content: space-between; max-width: 480px; margin-bottom: 4px; }
 .preview { border: 1px solid #dcdfe6; border-radius: 4px; padding: 8px 16px; min-height: 320px; max-height: 420px; overflow: auto; }
 .preview :deep(img) { max-width: 100%; }
 .preview :deep(pre) { background: #f5f7fa; padding: 10px; overflow: auto; }

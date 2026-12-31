@@ -44,7 +44,12 @@ public class BlogArticleAdminController : BlogAdminBase
         public bool Pinned { get; set; }
         public bool AllowComment { get; set; } = true;
         public List<string>? TagNames { get; set; }
+        /// <summary>md（Markdown）或 html（富文本編輯器）。</summary>
+        public string ContentType { get; set; } = "md";
+        public List<Attachment>? Attachments { get; set; }
     }
+
+    public class Attachment { public string Name { get; set; } = ""; public string Url { get; set; } = ""; }
 
     /// <summary>前台網址與租戶代碼，讓管理頁能產生「查看文章」連結。</summary>
     [HttpGet("info")]
@@ -75,14 +80,14 @@ public class BlogArticleAdminController : BlogAdminBase
     {
         var a = await _db.Articles.AsNoTracking().FirstOrDefaultAsync(x => x.ArticleId == id) ?? throw new ServiceException("文章不存在");
         var tags = await (from at in _db.ArticleTags join t in _db.Tags on at.TagId equals t.TagId where at.ArticleId == id select t.TagName).ToListAsync();
-        return Ok(AjaxResult.Success(new { a.ArticleId, a.Title, a.Summary, a.Content, a.Cover, a.CategoryId, a.Status, a.Pinned, a.AllowComment, tagNames = tags }));
+        return Ok(AjaxResult.Success(new { a.ArticleId, a.Title, a.Summary, a.Content, a.ContentType, a.Cover, a.CategoryId, a.Status, a.Pinned, a.AllowComment, tagNames = tags, attachments = BlogJson.Attachments(a.Attachments) }));
     }
 
     /// <summary>即時預覽：用與前台相同的轉換（原始 HTML 已關閉）。</summary>
     [RequirePermission("blog:article:query")]
     [HttpPost("preview")]
-    public IActionResult Preview([FromBody] PreviewRequest req) => Ok(AjaxResult.Success("操作成功", MarkdownRenderer.ToHtml(req.Content)));
-    public class PreviewRequest { public string? Content { get; set; } }
+    public IActionResult Preview([FromBody] PreviewRequest req) => Ok(AjaxResult.Success("操作成功", MarkdownRenderer.ToHtml(req.Content, req.ContentType == "html" ? "html" : "md")));
+    public class PreviewRequest { public string? Content { get; set; } public string? ContentType { get; set; } }
 
     [RequirePermission("blog:article:add")]
     [Log(Title = "部落格文章", BusinessType = BusinessType.Insert)]
@@ -133,10 +138,19 @@ public class BlogArticleAdminController : BlogAdminBase
         if (s.Summary is { Length: > 500 }) throw new ServiceException("摘要最長 500 字");
         if (!string.IsNullOrWhiteSpace(s.Cover) && !MarkdownRenderer.IsSafe(s.Cover)) throw new ServiceException("封面網址只能是 http、https 或站內路徑");
         if (s.Status is not ("0" or "1")) s.Status = "0";
+        if (s.ContentType is not ("md" or "html")) s.ContentType = "md";
+        if (s.Attachments is { Count: > 10 }) throw new ServiceException("附件最多 10 個");
+        foreach (var f in s.Attachments ?? [])
+        {
+            f.Name = (f.Name ?? "").Trim(); f.Url = (f.Url ?? "").Trim();
+            if (f.Name.Length is 0 or > 100) throw new ServiceException("附件名稱必填，最長 100 字");
+            if (!MarkdownRenderer.IsSafe(f.Url)) throw new ServiceException("附件網址只能是 http、https 或站內路徑");
+        }
     }
 
     private void Apply(BlogArticle a, ArticleSave s)
     {
+        a.ContentType = s.ContentType; a.Attachments = s.Attachments is { Count: > 0 } ? BlogJson.Serialize(s.Attachments.Select(f => new { name = f.Name, url = f.Url })) : null;
         a.Title = s.Title; a.Summary = string.IsNullOrWhiteSpace(s.Summary) ? null : s.Summary.Trim(); a.Content = s.Content;
         a.Cover = string.IsNullOrWhiteSpace(s.Cover) ? null : s.Cover.Trim(); a.CategoryId = s.CategoryId;
         a.Pinned = s.Pinned; a.AllowComment = s.AllowComment;
@@ -177,7 +191,7 @@ public class BlogCategoryAdminController : BlogAdminBase
         var total = await _db.Categories.LongCountAsync();
         var rows = await _db.Categories.AsNoTracking().OrderBy(c => c.OrderNum).ThenBy(c => c.CategoryId).Skip(Skip(page)).Take(Take(page)).ToListAsync();
         var counts = await _db.Articles.GroupBy(a => a.CategoryId).Select(g => new { g.Key, N = g.Count() }).ToListAsync();
-        return Rows(rows.Select(c => new { c.CategoryId, c.CategoryName, c.OrderNum, articleCount = counts.FirstOrDefault(x => x.Key == c.CategoryId)?.N ?? 0 }), total);
+        return Rows(rows.Select(c => new { c.CategoryId, c.CategoryName, c.OrderNum, c.Cover, articleCount = counts.FirstOrDefault(x => x.Key == c.CategoryId)?.N ?? 0 }), total);
     }
 
     /// <summary>下拉選單用（文章表單與搜尋）。登入即可，不需要分類管理權限。</summary>
@@ -185,7 +199,7 @@ public class BlogCategoryAdminController : BlogAdminBase
     public async Task<IActionResult> Options()
         => Ok(AjaxResult.Success(await _db.Categories.AsNoTracking().OrderBy(c => c.OrderNum).ThenBy(c => c.CategoryId).Select(c => new { c.CategoryId, c.CategoryName }).ToListAsync()));
 
-    public class CategorySave { public long CategoryId { get; set; } public string CategoryName { get; set; } = ""; public int OrderNum { get; set; } }
+    public class CategorySave { public long CategoryId { get; set; } public string CategoryName { get; set; } = ""; public int OrderNum { get; set; } public string? Cover { get; set; } }
 
     [RequirePermission("blog:category:add")]
     [Log(Title = "部落格分類", BusinessType = BusinessType.Insert)]
@@ -194,7 +208,7 @@ public class BlogCategoryAdminController : BlogAdminBase
     {
         var name = Check(s);
         if (await _db.Categories.AnyAsync(c => c.CategoryName == name)) throw new ServiceException($"分類「{name}」已存在");
-        _db.Categories.Add(new BlogCategory { CategoryName = name, OrderNum = s.OrderNum, CreateBy = MyName });
+        _db.Categories.Add(new BlogCategory { CategoryName = name, OrderNum = s.OrderNum, Cover = CheckCover(s.Cover), CreateBy = MyName });
         await _db.SaveChangesAsync();
         return Ok(AjaxResult.Success());
     }
@@ -207,7 +221,7 @@ public class BlogCategoryAdminController : BlogAdminBase
         var name = Check(s);
         var c = await _db.Categories.FirstOrDefaultAsync(x => x.CategoryId == s.CategoryId) ?? throw new ServiceException("分類不存在");
         if (await _db.Categories.AnyAsync(x => x.CategoryName == name && x.CategoryId != s.CategoryId)) throw new ServiceException($"分類「{name}」已存在");
-        c.CategoryName = name; c.OrderNum = s.OrderNum; c.UpdateBy = MyName;
+        c.CategoryName = name; c.OrderNum = s.OrderNum; c.Cover = CheckCover(s.Cover); c.UpdateBy = MyName;
         await _db.SaveChangesAsync();
         return Ok(AjaxResult.Success());
     }
@@ -222,6 +236,13 @@ public class BlogCategoryAdminController : BlogAdminBase
         if (used > 0) throw new ServiceException($"還有 {used} 篇文章使用這個分類，請先改文章的分類");
         await _db.Categories.Where(c => list.Contains(c.CategoryId)).ExecuteDeleteAsync();
         return Ok(AjaxResult.Success());
+    }
+
+    private static string? CheckCover(string? cover)
+    {
+        if (string.IsNullOrWhiteSpace(cover)) return null;
+        if (!MarkdownRenderer.IsSafe(cover)) throw new ServiceException("圖片網址只能是 http、https 或站內路徑");
+        return cover.Trim();
     }
 
     private static string Check(CategorySave s)
@@ -293,7 +314,8 @@ public class BlogCommentAdminController : BlogAdminBase
     private readonly BlogDbContext _db;
     public BlogCommentAdminController(BlogDbContext db) => _db = db;
 
-    public class CommentQuery { public string? Status { get; set; } public string? Keyword { get; set; } public long? ArticleId { get; set; } }
+    /// <summary>Scope：article 只看文章留言、board 只看留言板、空白全部。</summary>
+    public class CommentQuery { public string? Status { get; set; } public string? Keyword { get; set; } public long? ArticleId { get; set; } public string? Scope { get; set; } }
 
     [RequirePermission("blog:comment:list")]
     [HttpGet("list")]
@@ -302,9 +324,11 @@ public class BlogCommentAdminController : BlogAdminBase
         var query = from c in _db.Comments.AsNoTracking()
                     join a in _db.Articles on c.ArticleId equals a.ArticleId into aj
                     from a in aj.DefaultIfEmpty()
-                    select new { c.CommentId, c.ArticleId, ArticleTitle = a == null ? "" : a.Title, c.Nickname, c.Email, c.Content, c.Ip, c.Status, c.CreateTime };
+                    select new { c.CommentId, c.ArticleId, ArticleTitle = c.ArticleId == 0 ? "（留言板）" : a == null ? "" : a.Title, c.Nickname, c.Email, c.Content, c.Ip, c.Status, c.ParentId, c.LikeNum, c.IsAuthor, c.CreateTime };
         if (!string.IsNullOrWhiteSpace(q.Status)) query = query.Where(x => x.Status == q.Status);
         if (q.ArticleId is not null) query = query.Where(x => x.ArticleId == q.ArticleId);
+        if (q.Scope == "board") query = query.Where(x => x.ArticleId == 0);
+        else if (q.Scope == "article") query = query.Where(x => x.ArticleId != 0);
         if (!string.IsNullOrWhiteSpace(q.Keyword)) query = query.Where(x => x.Content.Contains(q.Keyword) || x.Nickname.Contains(q.Keyword));
         var total = await query.LongCountAsync();
         return Rows(await query.OrderByDescending(x => x.CommentId).Skip(Skip(page)).Take(Take(page)).ToListAsync(), total);
@@ -326,7 +350,28 @@ public class BlogCommentAdminController : BlogAdminBase
     public async Task<IActionResult> Remove(string ids)
     {
         var list = ParseIds(ids);
-        await _db.Comments.Where(c => list.Contains(c.CommentId)).ExecuteDeleteAsync();
+        await _db.Comments.Where(c => list.Contains(c.CommentId) || (c.MainId != null && list.Contains(c.MainId.Value))).ExecuteDeleteAsync();      // 刪掉頂層留言時，底下的回覆一併刪除
+        return Ok(AjaxResult.Success());
+    }
+
+    public class ReplyRequest { public long ParentId { get; set; } public string Content { get; set; } = ""; }
+
+    /// <summary>站長回覆：直接顯示（不用審核），並標示為站長。</summary>
+    [RequirePermission("blog:comment:edit")]
+    [Log(Title = "部落格留言", BusinessType = BusinessType.Insert)]
+    [HttpPost("reply")]
+    public async Task<IActionResult> Reply([FromBody] ReplyRequest req)
+    {
+        var content = (req.Content ?? "").Trim();
+        if (content.Length is 0 or > 1000) throw new ServiceException("回覆內容必填，最長 1000 字");
+        var parent = await _db.Comments.FirstOrDefaultAsync(c => c.CommentId == req.ParentId) ?? throw new ServiceException("要回覆的留言不存在");
+        if (parent.Status != "1") parent.Status = "1";                       // 回覆即視為通過審核
+        _db.Comments.Add(new BlogComment
+        {
+            ArticleId = parent.ArticleId, ParentId = parent.CommentId, MainId = parent.MainId ?? parent.CommentId,
+            Nickname = Me?.User.NickName is { Length: > 0 } n ? n : MyName, Content = content, Status = "1", IsAuthor = true
+        });
+        await _db.SaveChangesAsync();
         return Ok(AjaxResult.Success());
     }
 }

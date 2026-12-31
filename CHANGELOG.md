@@ -27,7 +27,9 @@
 - 前台免登入公開頁面 `/blog/{租戶代碼}`：列表（搜尋、分類、標籤、分頁）、文章與留言、RSS；伺服器端產生 HTML。
 - 核心新增 `PublicPathPrefix`：模組可登記公開網址前綴，前端託管時不會被轉成 `index.html`。
 - 安全：Markdown 原始 HTML 關閉、危險連結改為 `#`；留言需審核（可設定）、同 IP 10 分鐘 5 則、蜜罐欄位、輸出編碼。
-- 部署：`dotnet build` 後把 `package/MarkKe.Blog` 資料夾複製到 `Extensions`。說明見 [docs/blog.md](docs/blog.md)。尚未做：隨筆、留言板、友情連結、所見即所得編輯器。
+- 部署：`dotnet build` 後把 `package/MarkKe.Blog` 資料夾複製到 `Extensions`。說明見 [docs/blog.md](docs/blog.md)。
+- 補齊：**隨筆**、**留言板**、**友情連結**、**檔案管理**（上傳／列表／刪除）、**富文本（所見即所得）編輯器**（輸出以 HtmlSanitizer 白名單過濾）、文章附件、分類圖片、巢狀留言回覆與按讚、站長回覆。文件新增與參考專案的功能對照表（含未做與未查證的項目）。
+- 核心 `Editor` 元件新增 `action`、`imageUrl` 屬性（可指定圖片上傳 API）；Vite 開發代理新增 `/profile`。
 
 ### 通知引擎（新模組 `MarkKe.Notify`）
 - 四個通道：Email（SMTP）、LINE Messaging API、微信公眾號（客服訊息與模板訊息、access_token 自動快取與過期重取）、站內信。每個租戶各自設定，機密欄位在後台遮蔽。

@@ -271,4 +271,208 @@ public class BlogTests : IClassFixture<ApiFactory>, IDisposable
         }
         finally { try { Directory.Delete(www, true); } catch { } }
     }
+
+    // ------------------------------------------------------------------------------------------ 補齊的功能
+    [Fact]
+    public async Task Rich_text_articles_are_sanitized_but_keep_formatting()
+    {
+        var app = App();
+        var admin = await LoginAsync(app);
+        var html = "<h2>標題</h2><p class=\"ql-align-center\">置中 <strong>粗體</strong></p><script>alert(1)</script><p onclick=\"alert(2)\">點</p>"
+                 + "<a href=\"javascript:alert(3)\">壞連結</a> <a href=\"https://example.com\" target=\"_blank\">好連結</a><iframe src=\"https://evil\"></iframe><img src=\"x\" onerror=\"alert(4)\"><p style=\"position:fixed\">樣式</p>";
+        var prev = (await J(await admin.PostAsJsonAsync("/blogadmin/article/preview", new { content = html, contentType = "html" }))).GetProperty("data").GetString()!;
+        Assert.DoesNotContain("<script", prev); Assert.DoesNotContain("onclick", prev); Assert.DoesNotContain("javascript:", prev);
+        Assert.DoesNotContain("<iframe", prev); Assert.DoesNotContain("onerror", prev); Assert.DoesNotContain("position:fixed", prev);
+        Assert.Contains("ql-align-center", prev);                     // 對齊用的 class 保留
+        Assert.Contains("<strong>粗體</strong>", prev);
+        Assert.Contains("rel=\"noopener noreferrer nofollow\"", prev);  // 新分頁連結自動加 rel
+
+        var r = await J(await admin.PostAsJsonAsync("/blogadmin/article", new { title = "富文本文章", content = html, contentType = "html", status = "1" }));
+        Assert.Equal(200, Code(r));
+        var id = (await J(await admin.GetAsync("/blogadmin/article/list?title=富文本"))).GetProperty("rows")[0].GetProperty("articleId").GetInt64();
+        var page = await app.CreateClient().GetStringAsync($"/blog/default/post/{id}");
+        Assert.DoesNotContain("alert(", page);
+        Assert.Contains("<h2>標題</h2>", page);
+        var back = (await J(await admin.GetAsync($"/blogadmin/article/{id}"))).GetProperty("data");
+        Assert.Equal("html", back.GetProperty("contentType").GetString());      // 後台編輯時拿回的是原文
+    }
+
+    [Fact]
+    public async Task Essays_have_their_own_timeline_with_draft_and_pinned_support()
+    {
+        var app = App();
+        var admin = await LoginAsync(app);
+        Assert.Equal(200, Code(await J(await admin.PostAsJsonAsync("/blogadmin/essay", new { content = "第一則 **隨筆**", status = "1" }))));
+        Assert.Equal(200, Code(await J(await admin.PostAsJsonAsync("/blogadmin/essay", new { content = "草稿隨筆", status = "0" }))));
+        Assert.Equal(200, Code(await J(await admin.PostAsJsonAsync("/blogadmin/essay", new { content = "置頂隨筆", status = "1", pinned = true }))));
+        Assert.Equal(500, Code(await J(await admin.PostAsJsonAsync("/blogadmin/essay", new { content = "   " }))));
+        Assert.Equal(500, Code(await J(await admin.PostAsJsonAsync("/blogadmin/essay", new { content = new string('x', 4001) }))));
+
+        var web = app.CreateClient();
+        var page = await web.GetStringAsync("/blog/default/essays");
+        Assert.Contains("<strong>隨筆</strong>", page);
+        Assert.DoesNotContain("草稿隨筆", page);
+        Assert.True(page.IndexOf("置頂隨筆") < page.IndexOf("第一則"));
+        Assert.DoesNotContain("<script", await ScriptEssay(admin, web));
+
+        var draft = (await J(await admin.GetAsync("/blogadmin/essay/list?keyword=草稿"))).GetProperty("rows")[0];
+        var id = draft.GetProperty("essayId").GetInt64();
+        Assert.Equal(200, Code(await J(await admin.PutAsJsonAsync("/blogadmin/essay", new { essayId = id, content = "草稿隨筆", status = "1" }))));
+        Assert.Contains("草稿隨筆", await web.GetStringAsync("/blog/default/essays"));
+        Assert.Equal(200, Code(await J(await admin.DeleteAsync("/blogadmin/essay/" + id))));
+        Assert.DoesNotContain("草稿隨筆", await web.GetStringAsync("/blog/default/essays"));
+        Assert.Contains("/essays", await web.GetStringAsync("/blog/default"));       // 導覽列有隨筆
+    }
+
+    private static async Task<string> ScriptEssay(HttpClient admin, HttpClient web)
+    {
+        await admin.PostAsJsonAsync("/blogadmin/essay", new { content = "<script>alert(1)</script> [x](javascript:alert(2))", status = "1" });
+        return await web.GetStringAsync("/blog/default/essays");
+    }
+
+    [Fact]
+    public async Task Guestbook_supports_nested_replies_author_replies_and_likes()
+    {
+        var app = App();
+        var admin = await LoginAsync(app);
+        var web = app.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var article = await NewArticle(admin, "有留言的文章", "x");
+
+        async Task<HttpResponseMessage> Say(string url, string nick, string text, long? parent = null)
+        {
+            var form = new Dictionary<string, string> { ["nickname"] = nick, ["content"] = text };
+            if (parent is not null) form["parentId"] = parent.ToString()!;
+            return await web.PostAsync(url, new FormUrlEncodedContent(form));
+        }
+
+        // 留言板的留言需審核；通過後出現，文章頁看不到
+        Assert.Contains("msg=pending", (await Say("/blog/default/guestbook/comment", "訪客甲", "留言板第一則")).Headers.Location!.ToString());
+        Assert.DoesNotContain("留言板第一則", await web.GetStringAsync("/blog/default/guestbook"));
+        var list = await J(await admin.GetAsync("/blogadmin/comment/list?scope=board"));
+        Assert.Equal(1, list.GetProperty("total").GetInt32());
+        Assert.Equal("（留言板）", list.GetProperty("rows")[0].GetProperty("articleTitle").GetString());
+        var first = list.GetProperty("rows")[0].GetProperty("commentId").GetInt64();
+        await admin.PutAsync($"/blogadmin/comment/approve/{first}", null);
+        Assert.Contains("留言板第一則", await web.GetStringAsync("/blog/default/guestbook"));
+        Assert.DoesNotContain("留言板第一則", await web.GetStringAsync($"/blog/default/post/{article}"));
+        Assert.Equal(0, (await J(await admin.GetAsync($"/blogadmin/comment/list?articleId={article}"))).GetProperty("total").GetInt32());
+
+        // 回覆表單預填；訪客回覆審核後出現在同一串；回覆「回覆」時歸到同一個頂層
+        Assert.Contains($"name=\"parentId\" value=\"{first}\"", await web.GetStringAsync($"/blog/default/guestbook?reply={first}"));
+        Assert.Contains("msg=pending", (await Say("/blog/default/guestbook/comment", "訪客乙", "回覆第一則", first)).Headers.Location!.ToString());
+        var reply1 = (await J(await admin.GetAsync("/blogadmin/comment/list?scope=board&status=0"))).GetProperty("rows")[0].GetProperty("commentId").GetInt64();
+        await admin.PutAsync($"/blogadmin/comment/approve/{reply1}", null);
+        Assert.Contains("msg=pending", (await Say("/blog/default/guestbook/comment", "訪客丙", "回覆乙", reply1)).Headers.Location!.ToString());
+        var reply2 = (await J(await admin.GetAsync("/blogadmin/comment/list?scope=board&status=0"))).GetProperty("rows")[0].GetProperty("commentId").GetInt64();
+        await admin.PutAsync($"/blogadmin/comment/approve/{reply2}", null);
+
+        // 站長回覆：直接顯示並標示站長
+        Assert.Equal(200, Code(await J(await admin.PostAsJsonAsync("/blogadmin/comment/reply", new { parentId = first, content = "站長回覆" }))));
+        var board = await web.GetStringAsync("/blog/default/guestbook");
+        Assert.Contains("站長回覆", board); Assert.Contains("站長</span>", board);
+        Assert.Contains("回覆 @訪客乙", board);                                                       // 回覆的回覆標示對象
+        Assert.Single(global::System.Text.RegularExpressions.Regex.Matches(board, "class=\"thread\""));   // 全部在同一串
+        Assert.Equal(2, global::System.Text.RegularExpressions.Regex.Matches(board, "<div class=\"comment reply\"").Count - 1);
+
+        // 不能回覆不存在或別處的留言
+        Assert.Contains("msg=invalid", (await Say("/blog/default/guestbook/comment", "壞人", "x", 999999)).Headers.Location!.ToString());
+        Assert.Contains("msg=invalid", (await Say($"/blog/default/post/{article}/comment", "壞人", "x", first)).Headers.Location!.ToString());   // 留言板的留言不能在文章底下回覆
+
+        // 按讚：同一個 IP 只算一次
+        var like1 = await web.PostAsync($"/blog/default/like/{first}", null);
+        Assert.DoesNotContain("msg=liked", like1.Headers.Location!.ToString());
+        var like2 = await web.PostAsync($"/blog/default/like/{first}", null);
+        Assert.Contains("msg=liked", like2.Headers.Location!.ToString());
+        Assert.Contains("👍 1", await web.GetStringAsync("/blog/default/guestbook"));
+        Assert.Equal(HttpStatusCode.NotFound, (await web.PostAsync("/blog/default/like/999999", null)).StatusCode);
+
+        // 刪除頂層留言，底下的回覆一併刪除
+        Assert.Equal(200, Code(await J(await admin.DeleteAsync($"/blogadmin/comment/{first}"))));
+        Assert.Equal(0, (await J(await admin.GetAsync("/blogadmin/comment/list?scope=board"))).GetProperty("total").GetInt32());
+        Assert.Contains("/guestbook", await web.GetStringAsync("/blog/default"));                  // 導覽列有留言板
+    }
+
+    [Fact]
+    public async Task Friend_links_are_validated_and_shown_safely()
+    {
+        var app = App();
+        var admin = await LoginAsync(app);
+        Assert.Equal(500, Code(await J(await admin.PostAsJsonAsync("/blogadmin/link", new { linkName = "壞", url = "javascript:alert(1)" }))));
+        Assert.Equal(500, Code(await J(await admin.PostAsJsonAsync("/blogadmin/link", new { linkName = "壞", url = "/relative" }))));
+        Assert.Equal(500, Code(await J(await admin.PostAsJsonAsync("/blogadmin/link", new { linkName = "", url = "https://a.com" }))));
+        Assert.Equal(200, Code(await J(await admin.PostAsJsonAsync("/blogadmin/link", new { linkName = "好朋友 <b>", url = "https://friend.example.com", description = "說明", orderNum = 1 }))));
+        Assert.Equal(200, Code(await J(await admin.PostAsJsonAsync("/blogadmin/link", new { linkName = "停用的", url = "https://off.example.com", status = "1" }))));
+
+        var home = await app.CreateClient().GetStringAsync("/blog/default");
+        Assert.Contains("https://friend.example.com", home);
+        Assert.Contains("rel=\"noopener noreferrer nofollow\"", home);
+        Assert.Contains("好朋友 &lt;b&gt;", home);
+        Assert.DoesNotContain("off.example.com", home);
+
+        var row = (await J(await admin.GetAsync("/blogadmin/link/list?linkName=停用"))).GetProperty("rows")[0];
+        Assert.Equal(200, Code(await J(await admin.DeleteAsync("/blogadmin/link/" + row.GetProperty("linkId").GetInt64()))));
+    }
+
+    [Fact]
+    public async Task File_upload_is_restricted_served_publicly_and_deleted_from_disk()
+    {
+        var app = App(b => b.UseSetting("Blog:MaxUploadMb", "1"));
+        var admin = await LoginAsync(app);
+        static MultipartFormDataContent Form(string name, byte[] bytes) { var c = new MultipartFormDataContent(); c.Add(new ByteArrayContent(bytes), "file", name); return c; }
+
+        // 危險或不支援的類型、過大的檔案、空檔案
+        foreach (var bad in new[] { "x.svg", "x.html", "x.exe", "x.aspx", "noext" })
+            Assert.Equal(500, Code(await J(await admin.PostAsync("/blogadmin/file/upload", Form(bad, [1, 2, 3])))));
+        Assert.Contains("不可超過 1 MB", (await J(await admin.PostAsync("/blogadmin/file/upload", Form("big.png", new byte[2 * 1024 * 1024])))).GetProperty("msg").GetString());
+        Assert.Equal(500, Code(await J(await admin.PostAsync("/blogadmin/file/upload", Form("empty.png", [])))));
+        Assert.Equal(401, Code(await J(await app.CreateClient().PostAsync("/blogadmin/file/upload", Form("a.png", [1])))));
+
+        // 成功：路徑穿越的檔名只留最後一段，實際檔名是新產生的
+        var ok = await J(await admin.PostAsync("/blogadmin/file/upload", Form("../../evil/圖片.PNG", new byte[] { 1, 2, 3, 4 })));
+        Assert.Equal(200, Code(ok));
+        var data = ok.GetProperty("data");
+        var url = data.GetProperty("url").GetString()!;
+        Assert.Equal("圖片.PNG", data.GetProperty("fileName").GetString());
+        Assert.StartsWith("/profile/blog/", url);
+        Assert.DoesNotContain("..", url);
+        Assert.EndsWith(".png", url);
+
+        // 公開網址可直接讀取（前台頁面與文章要用）
+        var served = await app.CreateClient().GetAsync(url);
+        Assert.Equal(HttpStatusCode.OK, served.StatusCode);
+        Assert.Equal(new byte[] { 1, 2, 3, 4 }, await served.Content.ReadAsByteArrayAsync());
+
+        var list = await J(await admin.GetAsync("/blogadmin/file/list?type=image"));
+        Assert.Equal(1, list.GetProperty("total").GetInt32());
+        Assert.Equal(0, (await J(await admin.GetAsync("/blogadmin/file/list?type=other"))).GetProperty("total").GetInt32());
+
+        // 刪除：資料與實體檔案都移除
+        var id = list.GetProperty("rows")[0].GetProperty("fileId").GetInt64();
+        Assert.Equal(200, Code(await J(await admin.DeleteAsync("/blogadmin/file/" + id))));
+        Assert.Equal(HttpStatusCode.NotFound, (await app.CreateClient().GetAsync(url)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Attachments_and_category_cover_are_validated_and_displayed()
+    {
+        var app = App();
+        var admin = await LoginAsync(app);
+        var bad = await J(await admin.PostAsJsonAsync("/blogadmin/article", new { title = "t", content = "x", attachments = new[] { new { name = "壞", url = "javascript:alert(1)" } } }));
+        Assert.Equal(500, Code(bad));
+        Assert.Equal(500, Code(await J(await admin.PostAsJsonAsync("/blogadmin/article", new { title = "t", content = "x", attachments = Enumerable.Range(0, 11).Select(i => new { name = "f" + i, url = "/profile/a" + i }) }))));
+
+        Assert.Equal(500, Code(await J(await admin.PostAsJsonAsync("/blogadmin/category", new { categoryName = "壞圖", cover = "javascript:alert(1)" }))));
+        Assert.Equal(200, Code(await J(await admin.PostAsJsonAsync("/blogadmin/category", new { categoryName = "有圖", cover = "/profile/blog/cat.png" }))));
+        var catId = (await J(await admin.GetAsync("/blogadmin/category/list"))).GetProperty("rows")[0].GetProperty("categoryId").GetInt64();
+
+        var id = await NewArticle(admin, "有附件", "x", category: catId);
+        Assert.Equal(200, Code(await J(await admin.PutAsJsonAsync("/blogadmin/article", new { articleId = id, title = "有附件", content = "x", status = "1", categoryId = catId, attachments = new[] { new { name = "報告 <1>.pdf", url = "/profile/blog/1/r.pdf" } } }))));
+        var web = app.CreateClient();
+        var page = await web.GetStringAsync($"/blog/default/post/{id}");
+        Assert.Contains("href=\"/profile/blog/1/r.pdf\"", page);
+        Assert.Contains("報告 &lt;1&gt;.pdf", page);
+        var back = (await J(await admin.GetAsync($"/blogadmin/article/{id}"))).GetProperty("data");
+        Assert.Equal(1, back.GetProperty("attachments").GetArrayLength());
+        Assert.Contains("/profile/blog/cat.png", await web.GetStringAsync($"/blog/default?category={catId}"));
+    }
 }
