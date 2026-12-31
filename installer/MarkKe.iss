@@ -79,6 +79,7 @@ Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "DbN
 Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "DbUser"; ValueData: "{code:GetDbUser}"
 Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "SiteTitle"; ValueData: "{code:GetSiteTitle}"
 Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "CacheProvider"; ValueData: "{code:GetCacheProvider}"
+Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "TenancyMode"; ValueData: "{code:GetTenancyMode}"
 Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "RedisHost"; ValueData: "{code:GetRedisHost}"
 Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "RedisPort"; ValueData: "{code:GetRedisPort}"
 
@@ -105,6 +106,7 @@ var
   CacheNote: TNewStaticText;
   RedisLabels: array[0..2] of TNewStaticText;
   RedisEdits: array[0..2] of TNewEdit;   // 0 主機、1 連接埠、2 密碼
+  TenantPage: TInputOptionWizardPage;
   ConfigFailed: Boolean;
 
 // ---------- 取值（命令列參數 > 上次安裝的設定 > 預設值）----------
@@ -218,6 +220,12 @@ end;
 function GetSiteTitle(Param: String): String;     begin Result := Trim(TitleEdit.Text); end;
 function UseRedis: Boolean;                       begin Result := CacheCombo.ItemIndex = 1; end;
 function GetCacheProvider(Param: String): String; begin if UseRedis then Result := 'Redis' else Result := 'Memory'; end;
+function GetTenancyMode(Param: String): String;
+begin
+  if TenantPage.Values[0] then Result := 'single'
+  else if TenantPage.Values[2] then Result := 'isolated'
+  else Result := 'shared';
+end;
 function GetRedisHost(Param: String): String;     begin Result := Trim(RedisEdits[0].Text); end;
 function GetRedisPort(Param: String): String;     begin Result := Trim(RedisEdits[1].Text); end;
 
@@ -375,6 +383,16 @@ begin
   RedisEdits[1].Text := ParamOr('REDISPORT', 'RedisPort', '6379');
   RedisEdits[2].Text := ExpandConstant('{param:REDISPASS|}');
   UpdateCacheControls;
+
+  TenantPage := CreateInputOptionPage(SitePage.ID, '租戶模式', '選擇這個系統要不要服務多個公司（租戶）',
+    '這個選擇決定資料怎麼放。日後可在設定檔 appsettings.Local.json 的 Tenant 區段調整；從「單一」改成多租戶不需要搬資料，但已有專屬資料庫的租戶不能改回共用。', True, False);
+  TenantPage.Add('單一租戶、單一資料庫 — 只有一家公司使用，不顯示租戶管理與登入的租戶欄位。最單純。');
+  TenantPage.Add('多租戶、共用資料庫 — 多家公司共用一個資料庫，以租戶編號區隔資料。維運最簡單（預設）。');
+  TenantPage.Add('多租戶、各租戶專屬資料庫 — 每家公司一個獨立資料庫，一家出問題或要升級、還原都不影響其他家。需要使用 MySQL／SQL Server／PostgreSQL（SQLite 也可，但每個租戶是一個檔案），資料庫帳號要有建立資料庫的權限。');
+  m := ParamOr('TENANT', 'TenancyMode', 'shared');
+  if SameText(m, 'single') then TenantPage.Values[0] := True
+  else if SameText(m, 'isolated') then TenantPage.Values[2] := True
+  else TenantPage.Values[1] := True;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -533,7 +551,7 @@ var lines: TArrayOfString; argsFile: String; rc: Integer; fw: String;
 begin
   argsFile := ExpandConstant('{tmp}\markke-setup.args');
   if WizardIsTaskSelected('firewall') and (ModeIndex <> 2) then fw := '1' else fw := '0';
-  SetArrayLength(lines, 20);
+  SetArrayLength(lines, 21);
   lines[0] := 'AppDir=' + ExpandConstant('{app}');
   lines[1] := 'DataDir=' + DataDir;
   lines[2] := 'Mode=' + GetModeName('');
@@ -554,6 +572,7 @@ begin
   lines[17] := 'RedisHost=' + GetRedisHost('');
   lines[18] := 'RedisPort=' + GetRedisPort('');
   lines[19] := 'RedisPassword=' + RedisEdits[2].Text;
+  lines[20] := 'TenancyMode=' + GetTenancyMode('');
   SaveStringsToUTF8File(argsFile, lines, False);
   WizardForm.StatusLabel.Caption := '正在設定伺服器（服務／網站／防火牆），並等待啟動...';
   WizardForm.Repaint;
@@ -605,6 +624,10 @@ begin
   Result := Result + NewLine + NewLine + '資料庫：' + NewLine + Space + s;
   if UseRedis then s := 'Redis：' + GetRedisHost('') + ':' + GetRedisPort('') else s := '記憶體（內建）';
   Result := Result + NewLine + NewLine + '快取：' + NewLine + Space + s;
+  if TenantPage.Values[0] then s := '單一租戶、單一資料庫'
+  else if TenantPage.Values[2] then s := '多租戶、各租戶專屬資料庫'
+  else s := '多租戶、共用資料庫';
+  Result := Result + NewLine + NewLine + '租戶模式：' + NewLine + Space + s;
   if GetSiteTitle('') <> '' then Result := Result + NewLine + NewLine + '網站標題：' + NewLine + Space + GetSiteTitle('');
   Result := Result + NewLine + NewLine + '資料位置（升級與解除安裝時保留）：' + NewLine + Space + DataDir;
   if MemoTasksInfo <> '' then Result := Result + NewLine + NewLine + MemoTasksInfo;

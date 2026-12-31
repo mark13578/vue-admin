@@ -18,7 +18,7 @@ public class WorkflowModule : IMarkKeExtension
 
     public void ConfigureServices(IServiceCollection services, IConfiguration configuration)
     {
-        services.AddDbContext<WorkflowDbContext>(o => o.UseMarkKeDatabase(configuration));
+        services.AddDbContext<WorkflowDbContext>((sp, o) => o.UseMarkKeDatabase(sp, configuration));
         services.AddScoped<ApproverResolver>();
         services.AddScoped<WorkflowEngine>();
         services.AddScoped<IWorkflowService>(sp => sp.GetRequiredService<WorkflowEngine>());
@@ -107,19 +107,30 @@ public sealed class OverdueService : BackgroundService
 
     public async Task<int> RunOnceAsync(CancellationToken ct)
     {
-        List<long> tenants;
-        using (var scope = _sp.CreateScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<WorkflowDbContext>();
-            var now = DateTime.UtcNow;
-            tenants = await db.Tasks.IgnoreQueryFilters().Where(t => t.Status == "pending" && !t.Reminded && t.DueTime != null && t.DueTime < now).Select(t => t.TenantId).Distinct().ToListAsync(ct);
-        }
+        // 主資料庫（含所有共用資料庫的租戶）加上每個有專屬資料庫的租戶，逐一檢查；某一個失敗不影響其他
+        var homes = new List<long> { TenantConstants.DefaultTenantId };
+        if (_sp.GetService<MarkKe.Data.TenantConnectionRouter>() is { } router) homes.AddRange(router.DedicatedTenantIds);
         var total = 0;
-        foreach (var tenantId in tenants)
+        foreach (var home in homes)
         {
-            using var scope = _sp.CreateScope();
-            if (scope.ServiceProvider.GetRequiredService<ITenantContext>() is TenantContext tc) tc.Use(tenantId);
-            total += await scope.ServiceProvider.GetRequiredService<IWorkflowService>().ProcessOverdueAsync(ct);
+            try
+            {
+                List<long> tenants;
+                using (var scope = _sp.CreateScope())
+                {
+                    if (scope.ServiceProvider.GetRequiredService<ITenantContext>() is TenantContext hc) hc.Use(home);
+                    var db = scope.ServiceProvider.GetRequiredService<WorkflowDbContext>();
+                    var now = DateTime.UtcNow;
+                    tenants = await db.Tasks.IgnoreQueryFilters().Where(t => t.Status == "pending" && !t.Reminded && t.DueTime != null && t.DueTime < now).Select(t => t.TenantId).Distinct().ToListAsync(ct);
+                }
+                foreach (var tenantId in tenants)
+                {
+                    using var scope = _sp.CreateScope();
+                    if (scope.ServiceProvider.GetRequiredService<ITenantContext>() is TenantContext tc) tc.Use(tenantId);
+                    total += await scope.ServiceProvider.GetRequiredService<IWorkflowService>().ProcessOverdueAsync(ct);
+                }
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested) { _log.LogWarning(ex, "租戶 {Tenant} 的簽核逾時檢查失敗", home); }
         }
         return total;
     }

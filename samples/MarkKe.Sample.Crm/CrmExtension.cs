@@ -15,7 +15,7 @@ public class CrmExtension : IMarkKeExtension
     public void ConfigureServices(IServiceCollection services, IConfiguration configuration)
     {
         // 自己的 DbContext，連到跟 MarkKe 同一個資料庫
-        services.AddDbContext<CrmDbContext>(o => o.UseMarkKeDatabase(configuration));
+        services.AddDbContext<CrmDbContext>((sp, o) => o.UseMarkKeDatabase(sp, configuration));
         services.AddScoped<CustomerService>();
     }
 

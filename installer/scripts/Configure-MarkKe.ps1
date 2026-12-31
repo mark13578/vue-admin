@@ -24,6 +24,7 @@ $dbHost = $a.DbHost; $dbPort = $a.DbPort; $dbName = $a.DbName; $dbUser = $a.DbUs
 $hasTitle = $a.ContainsKey('Title'); $siteTitle = $a.Title            # 網站標題；空白 = 使用前端內建預設
 $cacheProvider = $a.CacheProvider                                      # Memory | Redis；空白 = 不動快取設定
 $redisHost = $a.RedisHost; $redisPort = $a.RedisPort; $redisPass = $a.RedisPassword
+$tenancy = $a.TenancyMode                                              # single | shared | isolated；空白 = 不動租戶設定
 $svcName  = 'MarkKeAdmin'
 $siteName = 'MarkKe'
 $ruleName = 'MarkKe Server'
@@ -98,6 +99,24 @@ try {
             $cfg.Cache | Add-Member -NotePropertyName Provider -NotePropertyValue 'Memory' -Force
         }
         Write-Host "快取：$cacheProvider"
+    }
+
+    # 租戶模式：單一 = 關閉多租戶；共用 = 多租戶共用一個資料庫；專屬 = 每個租戶一個資料庫（連線字串由範本依租戶代碼產生）
+    if ($tenancy) {
+        if (-not $cfg.PSObject.Properties['Tenant']) { $cfg | Add-Member -NotePropertyName Tenant -NotePropertyValue ([pscustomobject]@{}) }
+        $cfg.Tenant | Add-Member -NotePropertyName Enabled -NotePropertyValue ($tenancy -ne 'single') -Force
+        $cfg.Tenant | Add-Member -NotePropertyName DedicatedDatabase -NotePropertyValue ($tenancy -eq 'isolated') -Force
+        if ($tenancy -eq 'isolated') {
+            $mainConn = $cfg.ConnectionStrings.Default
+            if ($cfg.Database.Provider -eq 'Sqlite') {
+                $tpl = "Data Source=" + (Join-Path $dataDir 'data\tenants\{code}.db')
+            } else {
+                $tpl = [regex]::Replace($mainConn, '(?i)(Database|Initial Catalog)=([^;]*)', { param($m) $m.Groups[1].Value + '=' + $m.Groups[2].Value + '_{code}' })
+            }
+            $cfg.Tenant | Add-Member -NotePropertyName DatabaseTemplate -NotePropertyValue $tpl -Force
+            if ($cfg.Database.Provider -eq 'Sqlite') { New-Item -ItemType Directory -Force -Path (Join-Path $dataDir 'data\tenants') | Out-Null }
+        }
+        Write-Host "租戶模式：$tenancy"
     }
 
     # 網站標題：每次依畫面寫入；留空代表移除，改用前端內建的預設標題

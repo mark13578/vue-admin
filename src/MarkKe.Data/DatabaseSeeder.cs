@@ -78,12 +78,7 @@ public static class DatabaseSeeder
             await db.SaveChangesAsync(ct);
         }, ct);
 
-        var menus = BuildSeedMenus(now);
-        await InsertWithIdentityAsync(db, "sys_menu", async () =>
-        {
-            db.SysMenus.AddRange(menus);
-            await db.SaveChangesAsync(ct);
-        }, ct);
+        var menus = await SeedMenusAsync(db, now, ct);
 
         db.SysUserRoles.AddRange(
             new SysUserRole { UserId = 1, RoleId = 1 },
@@ -107,6 +102,57 @@ public static class DatabaseSeeder
         );
         await db.SaveChangesAsync(ct);
 
+        await SeedDictsAndConfigAsync(db, now, ct);
+
+        await InsertWithIdentityAsync(db, "sys_notice", async () =>
+        {
+            db.SysNotices.AddRange(
+                new SysNotice { NoticeId = 1, NoticeTitle = "系統通知：小柯後台框架（.NET 10 繁體中文版）已上線", NoticeType = "2", NoticeContent = "<p>歡迎使用小柯後台框架（.NET 10 繁體中文版）。</p>", Status = "0", CreateBy = "admin", CreateTime = now, Remark = "系統管理員" },
+                new SysNotice { NoticeId = 2, NoticeTitle = "維護通知：系統例行維護說明", NoticeType = "1", NoticeContent = "<p>例行系統備份與維護作業通知。</p>", Status = "0", CreateBy = "admin", CreateTime = now, Remark = "系統管理員" }
+            );
+            await db.SaveChangesAsync(ct);
+        }, ct);
+
+        await InsertWithIdentityAsync(db, "sys_job", async () =>
+        {
+            db.SysJobs.AddRange(
+                new SysJob { JobId = 1, JobName = "系統預設（無參數）", JobGroup = "DEFAULT", InvokeTarget = "ryTask.ryNoParams", TenantId = 1, CronExpression = "0/10 * * * * ?", MisfirePolicy = "3", Concurrent = "1", Status = "1", CreateBy = "admin", CreateTime = now },
+                new SysJob { JobId = 2, JobName = "系統預設（有參數）", JobGroup = "DEFAULT", InvokeTarget = "ryTask.ryParams('ry')", TenantId = 1, CronExpression = "0/15 * * * * ?", MisfirePolicy = "3", Concurrent = "1", Status = "1", CreateBy = "admin", CreateTime = now },
+                new SysJob { TenantId = 1, JobId = 3, JobName = "系統預設（多參數）", JobGroup = "DEFAULT", InvokeTarget = "ryTask.ryMultipleParams('ry', true, 2000L, 316.50D, 100)", CronExpression = "0/20 * * * * ?", MisfirePolicy = "3", Concurrent = "1", Status = "1", CreateBy = "admin", CreateTime = now }
+            );
+            await db.SaveChangesAsync(ct);
+        }, ct);
+    }
+
+
+    /// <summary>
+    /// 租戶專屬資料庫的建立與升級：建表／補欄位，並放入全域資料（選單、字典、參數）。
+    /// 不放示範的部門、使用者、角色（租戶自己的資料由「建立租戶」流程產生）。可重複執行。
+    /// </summary>
+    public static async Task InitializeTenantDatabaseAsync(MarkKeDbContext db, CancellationToken ct = default)
+    {
+        await db.Database.EnsureCreatedAsync(ct);
+        await ExtensionTables.SyncSchemaAsync(db, ct);
+        if (await db.SysMenus.AnyAsync(ct)) { await UpgradeExistingAsync(db, ct); return; }
+        var now = DateTime.UtcNow;
+        await SeedMenusAsync(db, now, ct);
+        await SeedDictsAndConfigAsync(db, now, ct);
+    }
+
+    private static async Task<List<SysMenu>> SeedMenusAsync(MarkKeDbContext db, DateTime now, CancellationToken ct)
+    {
+        var menus = BuildSeedMenus(now);
+        await InsertWithIdentityAsync(db, "sys_menu", async () =>
+        {
+            db.SysMenus.AddRange(menus);
+            await db.SaveChangesAsync(ct);
+        }, ct);
+
+        return menus;
+    }
+
+    private static async Task SeedDictsAndConfigAsync(MarkKeDbContext db, DateTime now, CancellationToken ct)
+    {
         await InsertWithIdentityAsync(db, "sys_dict_type", async () =>
         {
             db.SysDictTypes.AddRange(
@@ -170,24 +216,6 @@ public static class DatabaseSeeder
             await db.SaveChangesAsync(ct);
         }, ct);
 
-        await InsertWithIdentityAsync(db, "sys_notice", async () =>
-        {
-            db.SysNotices.AddRange(
-                new SysNotice { NoticeId = 1, NoticeTitle = "系統通知：小柯後台框架（.NET 10 繁體中文版）已上線", NoticeType = "2", NoticeContent = "<p>歡迎使用小柯後台框架（.NET 10 繁體中文版）。</p>", Status = "0", CreateBy = "admin", CreateTime = now, Remark = "系統管理員" },
-                new SysNotice { NoticeId = 2, NoticeTitle = "維護通知：系統例行維護說明", NoticeType = "1", NoticeContent = "<p>例行系統備份與維護作業通知。</p>", Status = "0", CreateBy = "admin", CreateTime = now, Remark = "系統管理員" }
-            );
-            await db.SaveChangesAsync(ct);
-        }, ct);
-
-        await InsertWithIdentityAsync(db, "sys_job", async () =>
-        {
-            db.SysJobs.AddRange(
-                new SysJob { JobId = 1, JobName = "系統預設（無參數）", JobGroup = "DEFAULT", InvokeTarget = "ryTask.ryNoParams", TenantId = 1, CronExpression = "0/10 * * * * ?", MisfirePolicy = "3", Concurrent = "1", Status = "1", CreateBy = "admin", CreateTime = now },
-                new SysJob { JobId = 2, JobName = "系統預設（有參數）", JobGroup = "DEFAULT", InvokeTarget = "ryTask.ryParams('ry')", TenantId = 1, CronExpression = "0/15 * * * * ?", MisfirePolicy = "3", Concurrent = "1", Status = "1", CreateBy = "admin", CreateTime = now },
-                new SysJob { TenantId = 1, JobId = 3, JobName = "系統預設（多參數）", JobGroup = "DEFAULT", InvokeTarget = "ryTask.ryMultipleParams('ry', true, 2000L, 316.50D, 100)", CronExpression = "0/20 * * * * ?", MisfirePolicy = "3", Concurrent = "1", Status = "1", CreateBy = "admin", CreateTime = now }
-            );
-            await db.SaveChangesAsync(ct);
-        }, ct);
     }
 
     private const long HealthMenuId = 118;

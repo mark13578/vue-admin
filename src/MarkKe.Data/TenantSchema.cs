@@ -27,6 +27,9 @@ public static class TenantSchema
                 + " ON " + Quote(db, "sys_login_policy") + " (" + Quote(db, "tenant_id") + ")", ct);
         }
 
+        if (!await ExistsAsync(db, "sys_tenant", "db_connection", ct))
+            await Execute(db, "ALTER TABLE " + Quote(db, "sys_tenant") + " ADD " + (db.Database.IsSqlServer() ? "" : "COLUMN ") + Quote(db, "db_connection") + " " + (db.Database.IsSqlServer() ? "NVARCHAR(1000)" : "VARCHAR(1000)") + " NULL", ct);
+
         foreach (var table in MarkKeDbContext.TenantScopedTables)
         {
             if (await ExistsAsync(db, table, "tenant_id", ct)) continue;   // 新資料庫或已升級過

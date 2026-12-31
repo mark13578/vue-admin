@@ -49,3 +49,8 @@ export function leaveTenant() {
 export function delTenant(tenantId) {
   return request({ url: '/system/tenant/' + tenantId, method: 'delete' })
 }
+
+// 替租戶的專屬資料庫補上新版新增的資料表與欄位
+export function upgradeTenantDb(tenantId) {
+  return request({ url: '/system/tenant/' + tenantId + '/upgrade', method: 'post' })
+}

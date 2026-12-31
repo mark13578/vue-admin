@@ -15,7 +15,7 @@ public class DynamicModule : IMarkKeExtension
 
     public void ConfigureServices(IServiceCollection services, IConfiguration configuration)
     {
-        services.AddDbContext<DynamicDbContext>(o => o.UseMarkKeDatabase(configuration));
+        services.AddDbContext<DynamicDbContext>((sp, o) => o.UseMarkKeDatabase(sp, configuration));
         services.AddScoped<DynamicStore>();
         services.AddScoped<DynamicService>();
         services.AddScoped<DynamicDesigner>();

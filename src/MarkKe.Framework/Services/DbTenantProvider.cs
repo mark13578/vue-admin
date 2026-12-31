@@ -11,12 +11,13 @@ public class DbTenantProvider : ITenantProvider
     // 代價是停用／到期的租戶，最長要等這段時間才會讓既有的登入失效。
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(1);
 
-    private readonly MarkKeDbContext _db;
+    // 租戶資料一律從主資料庫讀（租戶有專屬資料庫時，一般的 MarkKeDbContext 會連到那邊，那裡沒有租戶清單）
+    private readonly CentralDb _central;
     private readonly ICacheService _cache;
 
-    public DbTenantProvider(MarkKeDbContext db, ICacheService cache)
+    public DbTenantProvider(CentralDb central, ICacheService cache)
     {
-        _db = db;
+        _central = central;
         _cache = cache;
     }
 
@@ -30,7 +31,8 @@ public class DbTenantProvider : ITenantProvider
     {
         if (string.IsNullOrWhiteSpace(tenantCode)) return null;
         var code = NormalizeCode(tenantCode);
-        var row = await _db.SysTenants.AsNoTracking().FirstOrDefaultAsync(t => t.TenantCode == code, ct);
+        using var db = _central.Create();
+        var row = await db.SysTenants.AsNoTracking().FirstOrDefaultAsync(t => t.TenantCode == code, ct);
         return row is null ? null : ToInfo(row);
     }
 
@@ -40,7 +42,8 @@ public class DbTenantProvider : ITenantProvider
         var cached = await _cache.GetAsync<TenantInfo>(key);
         if (cached is not null) return cached;
 
-        var row = await _db.SysTenants.AsNoTracking().FirstOrDefaultAsync(t => t.TenantId == tenantId, ct);
+        using var db = _central.Create();
+        var row = await db.SysTenants.AsNoTracking().FirstOrDefaultAsync(t => t.TenantId == tenantId, ct);
         if (row is null) return null;
         var info = ToInfo(row);
         await _cache.SetAsync(key, info, CacheTtl);

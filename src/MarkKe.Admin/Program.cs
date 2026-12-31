@@ -7,6 +7,7 @@ using MarkKe.Framework.Extensions;
 using MarkKe.Framework;
 using MarkKe.Framework.Middleware;
 using MarkKe.Framework.Security;
+using MarkKe.Framework.Services;
 using MarkKe.Generator;
 using MarkKe.Quartz;
 using MarkKe.System;
@@ -99,6 +100,18 @@ if (autoMigrate || autoSeed)
         Console.WriteLine("資料庫結構建立與台灣繁體中文初始資料匯入完成。");
         return;
     }
+}
+
+// 租戶專屬資料庫：載入各租戶的連線；版本升級時替它們補表補欄位（某個租戶失敗只記錄，不影響其他租戶）
+if (app.Configuration.GetValue("Tenant:Enabled", false))
+{
+    var tenantDbs = app.Services.GetRequiredService<TenantDatabaseService>();
+    try
+    {
+        await tenantDbs.LoadAsync();
+        if (!seedOnly && autoMigrate && app.Configuration.GetValue("Tenant:UpgradeOnStartup", true)) await tenantDbs.UpgradeAllAsync();
+    }
+    catch (Exception ex) { Console.WriteLine("載入租戶專屬資料庫設定失敗：" + ex.Message); }
 }
 
 // 設為 Redis 卻連不上時，啟動即失敗並給明確訊息（--seed 只建表的模式不需要快取，略過）

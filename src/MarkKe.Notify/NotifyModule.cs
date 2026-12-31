@@ -15,7 +15,7 @@ public class NotifyModule : IMarkKeExtension
 
     public void ConfigureServices(IServiceCollection services, IConfiguration configuration)
     {
-        services.AddDbContext<NotifyDbContext>(o => o.UseMarkKeDatabase(configuration));
+        services.AddDbContext<NotifyDbContext>((sp, o) => o.UseMarkKeDatabase(sp, configuration));
         services.AddHttpClient(NotifyHttp.ClientName, c => c.Timeout = TimeSpan.FromSeconds(15));
         services.TryAddSingleton<ISmtpSender, SmtpClientSender>();
         services.AddScoped<INotifyChannel, EmailChannel>();

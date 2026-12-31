@@ -1,3 +1,4 @@
+using MarkKe.Common.Abstractions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -15,7 +16,7 @@ public class BlogExtension : IMarkKeExtension
 
     public void ConfigureServices(IServiceCollection services, IConfiguration configuration)
     {
-        services.AddDbContext<BlogDbContext>(o => o.UseMarkKeDatabase(configuration));
+        services.AddDbContext<BlogDbContext>((sp, o) => o.UseMarkKeDatabase(sp, configuration));
         services.AddSingleton(new PublicPathPrefix("/blog"));          // 前台頁面 /blog/... 不交給後台前端
         services.AddScoped<ITenantDataCleaner, BlogTenantCleaner>();
         services.AddHostedService<CommentRetentionService>();
@@ -104,9 +105,17 @@ public sealed class CommentRetentionService : BackgroundService
         var days = _config.GetValue("Blog:CommentRetentionDays", 0);
         if (days <= 0) return 0;
         var cutoff = DateTime.UtcNow.AddDays(-days);
-        using var scope = _sp.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<BlogDbContext>();
-        return await db.Comments.IgnoreQueryFilters().Where(c => c.CreateTime < cutoff && (c.Ip != null || c.UserAgent != null))
-            .ExecuteUpdateAsync(s => s.SetProperty(c => c.Ip, (string?)null).SetProperty(c => c.UserAgent, (string?)null), ct);
+        var homes = new List<long> { TenantConstants.DefaultTenantId };
+        if (_sp.GetService<MarkKe.Data.TenantConnectionRouter>() is { } router) homes.AddRange(router.DedicatedTenantIds);
+        var total = 0;
+        foreach (var home in homes)
+        {
+            using var scope = _sp.CreateScope();
+            if (scope.ServiceProvider.GetRequiredService<ITenantContext>() is TenantContext tc) tc.Use(home);
+            var db = scope.ServiceProvider.GetRequiredService<BlogDbContext>();
+            total += await db.Comments.IgnoreQueryFilters().Where(c => c.CreateTime < cutoff && (c.Ip != null || c.UserAgent != null))
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.Ip, (string?)null).SetProperty(c => c.UserAgent, (string?)null), ct);
+        }
+        return total;
     }
 }

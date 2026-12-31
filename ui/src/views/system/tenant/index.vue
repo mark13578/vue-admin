@@ -38,7 +38,17 @@
       <el-table v-loading="loading" :data="tenantList">
          <el-table-column label="租戶代碼" align="center" prop="tenantCode" min-width="110" show-overflow-tooltip />
          <el-table-column label="租戶名稱" align="center" prop="tenantName" min-width="140" show-overflow-tooltip />
-         <el-table-column label="使用者數" align="center" prop="userCount" width="80" />
+         <el-table-column label="使用者數" align="center" prop="userCount" width="80">
+            <template #default="scope">{{ scope.row.userCount ?? "-" }}</template>
+         </el-table-column>
+         <el-table-column label="資料庫" align="center" width="120">
+            <template #default="scope">
+               <el-tooltip v-if="scope.row.dedicated" placement="top" :content="scope.row.dbError ? ('升級失敗：' + scope.row.dbError) : scope.row.dbConnection">
+                  <el-tag :type="scope.row.dbError ? 'danger' : 'warning'">{{ scope.row.dbError ? "專屬（異常）" : "專屬" }}</el-tag>
+               </el-tooltip>
+               <el-tag v-else type="info">共用</el-tag>
+            </template>
+         </el-table-column>
          <el-table-column label="狀態" align="center" width="70">
             <template #default="scope">
                <el-switch
@@ -74,6 +84,7 @@
                   v-hasPermi="['system:tenant:list']"
                >進入</el-button>
                <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['system:tenant:edit']">修改</el-button>
+               <el-button v-if="scope.row.dedicated" link type="primary" icon="Refresh" @click="handleUpgrade(scope.row)" v-hasPermi="['system:tenant:edit']">升級資料庫</el-button>
                <el-button link type="primary" icon="Key" @click="handleResetPwd(scope.row)" v-hasPermi="['system:tenant:resetPwd']">重設密碼</el-button>
                <el-button
                   link
@@ -109,6 +120,18 @@
                   style="width: 100%"
                />
             </el-form-item>
+            <template v-if="isAdd && dbStatus.dedicatedDatabase">
+               <el-form-item label="資料庫">
+                  <el-radio-group v-model="form.dedicatedDatabase">
+                     <el-radio :value="false">共用主資料庫</el-radio>
+                     <el-radio :value="true">專屬資料庫</el-radio>
+                  </el-radio-group>
+               </el-form-item>
+               <el-form-item v-if="form.dedicatedDatabase" label="連線字串">
+                  <el-input v-model="form.dbConnection" type="textarea" :rows="2" :placeholder="dbStatus.hasTemplate ? '留空：依設定的範本自動產生' : '必填，例如 Server=…;Database=…;Uid=…;Pwd=…'" />
+                  <div class="el-form-item__error" style="position: static; color: var(--el-text-color-secondary)">資料庫不存在時會自動建立（帳號需有建立資料庫的權限）；連線字串含密碼，以明文存放在主資料庫。</div>
+               </el-form-item>
+            </template>
             <template v-if="isAdd">
                <el-form-item label="管理員帳號" prop="adminUserName">
                   <el-input v-model="form.adminUserName" placeholder="第一位管理員的帳號" maxlength="20" />
@@ -153,7 +176,7 @@
 </template>
 
 <script setup name="Tenant">
-import { listTenant, getTenant, addTenant, updateTenant, changeTenantStatus, resetTenantPwd, enterTenant, delTenant, getTenantStatus } from "@/api/system/tenant"
+import { listTenant, getTenant, addTenant, updateTenant, changeTenantStatus, resetTenantPwd, enterTenant, delTenant, getTenantStatus, upgradeTenantDb } from "@/api/system/tenant"
 import { checkPermi } from "@/utils/permission"
 
 const { proxy } = getCurrentInstance()
@@ -168,6 +191,7 @@ const total = ref(0)
 const title = ref("")
 const isAdd = ref(true)
 const tenantEnabled = ref(undefined)
+const dbStatus = ref({ dedicatedDatabase: false, hasTemplate: false })
 
 const data = reactive({
   form: {},
@@ -226,6 +250,8 @@ function reset() {
     expireTime: null,
     adminUserName: "admin",
     adminPassword: undefined,
+    dedicatedDatabase: false,
+    dbConnection: undefined,
     remark: undefined
   }
   proxy.resetForm("tenantRef")
@@ -330,6 +356,16 @@ function handleDelete(row) {
   }).catch(() => {})
 }
 
-getTenantStatus().then(res => { tenantEnabled.value = res.data && res.data.enabled })
+getTenantStatus().then(res => {
+  tenantEnabled.value = res.data && res.data.enabled
+  if (res.data) dbStatus.value = { dedicatedDatabase: !!res.data.dedicatedDatabase, hasTemplate: !!res.data.hasTemplate }
+})
+
+function handleUpgrade(row) {
+  proxy.$modal.confirm('替租戶「' + row.tenantName + '」的專屬資料庫補上新版的資料表與欄位？（可重複執行）').then(() => upgradeTenantDb(row.tenantId)).then(() => {
+    proxy.$modal.msgSuccess("升級完成")
+    getList()
+  }).catch(() => {})
+}
 getList()
 </script>

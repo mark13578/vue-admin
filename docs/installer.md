@@ -33,6 +33,10 @@ powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Version 1.
 
 「網站與快取」頁可設定網站標題（預設「小柯後台框架」，寫入 `appsettings.Local.json` 的 `Site:Title`，之後直接改設定檔再重啟即可），以及快取：**記憶體**（預設）或 **Redis**。單一台伺服器用記憶體就好，不需要 Redis；只有同時跑多台伺服器時才需要，且各台要共用同一個 `Jwt:Secret` 與上傳資料夾。安裝程式只連既有的 Redis，不會替您安裝。
 
+### 租戶模式
+
+安裝時選「單一租戶」「多租戶共用資料庫」或「多租戶各租戶專屬資料庫」，寫入設定檔的 `Tenant` 區段。三種模式的差異、限制與維運見 [multi-database.md](multi-database.md)。專屬資料庫模式下，連線字串範本由主資料庫的連線字串推導（資料庫名稱加上 `_{code}`；SQLite 則是資料資料夾下 `data\tenants\{code}.db`）。
+
 ### 資料庫
 
 安裝畫面可選 **SQLite（預設，內建、不需另外安裝）／MySQL（MariaDB）／SQL Server／PostgreSQL**。選非 SQLite 時填伺服器位址、連接埠（自動帶入該資料庫的預設值）、資料庫名稱、帳號與密碼，安裝程式會組好連線字串寫進 `appsettings.Local.json`。
@@ -75,6 +79,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Version 1.
 ```
 
 網站與快取參數：`/TITLE="公司後台"`（網站標題）、`/CACHE`（`Memory` 或 `Redis`）、`/REDISHOST`、`/REDISPORT`、`/REDISPASS`（升級留空沿用）。
+
+租戶模式參數：`/TENANT`（`single` 單一租戶、`shared` 多租戶共用資料庫〔預設〕、`isolated` 各租戶專屬資料庫）。說明見 [multi-database.md](multi-database.md)。
 
 資料庫參數：`/DBPROVIDER`（`Sqlite`、`MySql`、`SqlServer`、`PostgreSql`）、`/DBHOST`、`/DBPORT`、`/DBNAME`、`/DBUSER`、`/DBPASS`。
 

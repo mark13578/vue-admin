@@ -114,8 +114,11 @@ public class SysJobService
     private readonly MarkKeDbContext _db;
     private readonly ISchedulerFactory _schedulerFactory;
 
-    public SysJobService(MarkKeDbContext db, ISchedulerFactory schedulerFactory)
+    private readonly CentralDb _central;
+
+    public SysJobService(MarkKeDbContext db, ISchedulerFactory schedulerFactory, CentralDb central)
     {
+        _central = central;
         _db = db;
         _schedulerFactory = schedulerFactory;
     }
@@ -142,7 +145,8 @@ public class SysJobService
     private async Task<long> ResolveTenantAsync(long tenantId)
     {
         if (tenantId <= 0) return TenantConstants.DefaultTenantId;
-        if (!await _db.SysTenants.AnyAsync(t => t.TenantId == tenantId))
+        using var central = _central.Create();
+        if (!await central.SysTenants.AnyAsync(t => t.TenantId == tenantId))
             throw new ServiceException("指定的執行租戶不存在");
         return tenantId;
     }

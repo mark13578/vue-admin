@@ -14,9 +14,19 @@ public static class DatabaseServiceExtensions
         services.TryAddScoped<TenantContext>();
         services.TryAddScoped<ITenantContext>(sp => sp.GetRequiredService<TenantContext>());
 
-        services.AddDbContext<MarkKeDbContext>(options => options.UseMarkKeDatabase(configuration));
+        services.TryAddSingleton(sp => new TenantConnectionRouter(sp.GetRequiredService<IConfiguration>()));
+        services.TryAddScoped<CentralDb>();
+        services.AddDbContext<MarkKeDbContext>((sp, options) => options.UseMarkKeDatabase(sp, configuration));
 
         return services;
+    }
+
+    /// <summary>同上，另外啟用租戶資料庫路由（租戶有專屬資料庫時連到那裡）。擴充模組的 DbContext 請用這個：<c>AddDbContext&lt;T&gt;((sp, o) =&gt; o.UseMarkKeDatabase(sp, configuration))</c>。</summary>
+    public static DbContextOptionsBuilder UseMarkKeDatabase(this DbContextOptionsBuilder options, IServiceProvider services, IConfiguration configuration)
+    {
+        options.UseMarkKeDatabase(configuration);
+        if (services.GetService<TenantConnectionRouter>() is { } router) options.AddInterceptors(router);
+        return options;
     }
 
     /// <summary>
@@ -45,4 +55,18 @@ public static class DatabaseServiceExtensions
                 return options.UseSqlite(connStr);
         }
     }
+}
+
+/// <summary>
+/// 永遠連到主資料庫的 <see cref="MarkKeDbContext"/>（租戶清單、租戶資訊都放在主資料庫）。
+/// 一般的 MarkKeDbContext 會跟著目前租戶連到該租戶的專屬資料庫，查租戶資訊要用這個。
+/// </summary>
+public sealed class CentralDb
+{
+    private readonly IServiceProvider _sp;
+    public CentralDb(IServiceProvider sp) => _sp = sp;
+
+    /// <summary>建立一個連到主資料庫的內容（呼叫端負責 Dispose）。</summary>
+    public MarkKeDbContext Create()
+        => new(_sp.GetRequiredService<DbContextOptions<MarkKeDbContext>>(), new TenantContext());
 }

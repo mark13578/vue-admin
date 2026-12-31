@@ -34,4 +34,9 @@ public class SysTenant : BaseEntity
     /// <summary>到期時間（UTC），空值代表永不過期</summary>
     [Column("expire_time")]
     public DateTime? ExpireTime { get; set; }
+
+    /// <summary>專屬資料庫的連線字串；空值代表使用主資料庫（以 tenant_id 區隔資料）。含密碼，API 回傳時要遮蔽。</summary>
+    [Column("db_connection")]
+    [MaxLength(1000)]
+    public string? DbConnection { get; set; }
 }

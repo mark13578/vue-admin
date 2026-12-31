@@ -15,7 +15,7 @@ public class StorageModule : IMarkKeExtension
 
     public void ConfigureServices(IServiceCollection services, IConfiguration configuration)
     {
-        services.AddDbContext<StorageDbContext>(o => o.UseMarkKeDatabase(configuration));
+        services.AddDbContext<StorageDbContext>((sp, o) => o.UseMarkKeDatabase(sp, configuration));
         services.AddScoped<StorageService>();
         services.AddHttpClient("storage-r2");
         services.AddScoped<ITenantDataCleaner, StorageTenantCleaner>();

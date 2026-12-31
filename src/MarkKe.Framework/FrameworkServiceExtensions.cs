@@ -27,6 +27,7 @@ public static class FrameworkServiceExtensions
             services.AddSingleton<ICacheService, MemoryCacheService>();
         }
 
+        services.TryAddSingleton<TenantDatabaseService>();
         services.TryAddScoped<ITenantProvider, DbTenantProvider>();   // 延伸專案可先註冊自己的 ITenantProvider 取代
         services.AddScoped<TokenService>();
         services.AddScoped<PermissionService>();

@@ -26,10 +26,12 @@ public class SysTenantController : ControllerBase
     private readonly ITenantProvider _tenantProvider;
     private readonly ITenantContext _tenantContext;
     private readonly TokenService _tokenService;
+    private readonly TenantDatabaseService _dbs;
 
     public SysTenantController(SysTenantService tenantService, SysLoginService loginService,
-        ITenantProvider tenantProvider, ITenantContext tenantContext, TokenService tokenService)
+        ITenantProvider tenantProvider, ITenantContext tenantContext, TokenService tokenService, TenantDatabaseService dbs)
     {
+        _dbs = dbs;
         _tenantService = tenantService;
         _loginService = loginService;
         _tenantProvider = tenantProvider;
@@ -42,7 +44,7 @@ public class SysTenantController : ControllerBase
     /// <summary>目前有沒有啟用多租戶（沒啟用時租戶無法登入，頁面據此顯示提示）。</summary>
     [RequirePermission("system:tenant:list")]
     [HttpGet("status")]
-    public IActionResult Status() => Ok(AjaxResult.Success(new { enabled = _loginService.IsTenantEnabled }));
+    public IActionResult Status() => Ok(AjaxResult.Success(new { enabled = _loginService.IsTenantEnabled, dedicatedDatabase = _dbs.DedicatedAllowed, hasTemplate = _dbs.Template is not null }));
 
     [RequirePermission("system:tenant:list")]
     [HttpGet("list")]
@@ -105,6 +107,17 @@ public class SysTenantController : ControllerBase
     public async Task<IActionResult> Edit([FromBody] TenantEditBody body)
     {
         await _tenantService.UpdateTenantAsync(body.TenantId, body.TenantName, body.ExpireTime, body.Remark, CurrentUserName);
+        return Ok(AjaxResult.Success());
+    }
+
+    /// <summary>替租戶的專屬資料庫補上新版新增的資料表與欄位（平常啟動時會自動做；這裡用於啟動時失敗後重試）。</summary>
+    [RequirePermission("system:tenant:edit")]
+    [Log(Title = "租戶管理", BusinessType = BusinessType.Update)]
+    [HttpPost("{tenantId:long}/upgrade")]
+    public async Task<IActionResult> UpgradeDatabase(long tenantId)
+    {
+        if (!_dbs.DedicatedIds.Contains(tenantId)) return Ok(AjaxResult.Error("這個租戶沒有使用專屬資料庫"));
+        await _dbs.UpgradeAsync(tenantId);
         return Ok(AjaxResult.Success());
     }
 
