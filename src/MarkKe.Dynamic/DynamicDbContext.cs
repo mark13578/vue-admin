@@ -11,11 +11,13 @@ public class DynamicDbContext : DbContext
 
     public DbSet<DynForm> Forms => Set<DynForm>();
     public DbSet<DynChangeLog> ChangeLogs => Set<DynChangeLog>();
+    public DbSet<DynSerial> Serials => Set<DynSerial>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
         b.Entity<DynForm>().HasQueryFilter(x => x.TenantId == CurrentTenantId);
         b.Entity<DynForm>().HasIndex(x => new { x.TenantId, x.Code }).IsUnique();
+        b.Entity<DynSerial>().HasIndex(x => new { x.TenantId, x.FormCode, x.Field, x.ScopeKey }).IsUnique();
         b.Entity<DynChangeLog>().HasQueryFilter(x => x.TenantId == CurrentTenantId);
         b.Entity<DynChangeLog>().HasIndex(x => new { x.TenantId, x.FormCode, x.RowId });
     }

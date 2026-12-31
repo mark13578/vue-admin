@@ -11,7 +11,7 @@
     </el-form>
 
     <el-table v-loading="loading" :data="rows" @row-dblclick="view">
-      <el-table-column label="單號" prop="instanceId" width="80" />
+      <el-table-column label="單號" min-width="110"><template #default="{ row }">{{ row.docNo || row.instanceId }}</template></el-table-column>
       <el-table-column label="標題" prop="title" min-width="200" show-overflow-tooltip />
       <el-table-column label="流程" prop="definitionName" min-width="120" show-overflow-tooltip />
       <el-table-column v-if="mode === 'todo'" label="目前關卡" min-width="120"><template #default="{ row }">{{ row.nodeName }}{{ KIND_TEXT[row.kind] }}</template></el-table-column>

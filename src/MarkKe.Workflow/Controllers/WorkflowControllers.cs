@@ -220,7 +220,7 @@ public class WfInstanceController : WorkflowControllerBase
         var me = MyUserId;
         var q = from t in _db.Tasks.AsNoTracking() join i in _db.Instances.AsNoTracking() on t.InstanceId equals i.InstanceId
                 where t.AssigneeId == me && t.Status == "pending" && i.Status != "paused" orderby t.TaskId descending
-                select new { t.TaskId, t.InstanceId, i.Title, i.DefinitionName, t.NodeName, t.Kind, t.CreateTime, t.DueTime, i.InitiatorId };
+                select new { t.TaskId, t.InstanceId, i.DocNo, i.Title, i.DefinitionName, t.NodeName, t.Kind, t.CreateTime, t.DueTime, i.InitiatorId };
         var total = await q.LongCountAsync();
         return Page(await WithNames(await q.Skip(Skip(page)).Take(Take(page)).ToListAsync(), r => r.InitiatorId), total);
     }
@@ -232,7 +232,7 @@ public class WfInstanceController : WorkflowControllerBase
         var me = MyUserId;
         var q = from t in _db.Tasks.AsNoTracking() join i in _db.Instances.AsNoTracking() on t.InstanceId equals i.InstanceId
                 where t.AssigneeId == me && t.Status != "pending" && t.Status != "waiting" && t.Status != "cancelled" orderby t.TaskId descending
-                select new { t.TaskId, t.InstanceId, i.Title, i.DefinitionName, t.NodeName, t.Action, t.Comment, t.FinishTime, InstanceStatus = i.Status, i.InitiatorId };
+                select new { t.TaskId, t.InstanceId, i.DocNo, i.Title, i.DefinitionName, t.NodeName, t.Action, t.Comment, t.FinishTime, InstanceStatus = i.Status, i.InitiatorId };
         var total = await q.LongCountAsync();
         return Page(await WithNames(await q.Skip(Skip(page)).Take(Take(page)).ToListAsync(), r => r.InitiatorId), total);
     }
@@ -245,7 +245,7 @@ public class WfInstanceController : WorkflowControllerBase
         var q = _db.Instances.AsNoTracking().Where(i => i.InitiatorId == me);
         if (!string.IsNullOrWhiteSpace(status)) q = q.Where(i => i.Status == status);
         var total = await q.LongCountAsync();
-        return Page(await q.OrderByDescending(i => i.InstanceId).Skip(Skip(page)).Take(Take(page)).Select(i => new { i.InstanceId, i.Title, i.DefinitionName, i.Status, i.PauseReason, i.StartTime, i.EndTime }).ToListAsync(), total);
+        return Page(await q.OrderByDescending(i => i.InstanceId).Skip(Skip(page)).Take(Take(page)).Select(i => new { i.InstanceId, i.DocNo, i.Title, i.DefinitionName, i.Status, i.PauseReason, i.StartTime, i.EndTime }).ToListAsync(), total);
     }
 
     /// <summary>管理員看全部單據。</summary>
@@ -257,7 +257,7 @@ public class WfInstanceController : WorkflowControllerBase
         if (!string.IsNullOrWhiteSpace(status)) q = q.Where(i => i.Status == status);
         if (!string.IsNullOrWhiteSpace(keyword)) q = q.Where(i => i.Title.Contains(keyword) || i.BusinessKey == keyword);
         var total = await q.LongCountAsync();
-        var rows = await q.OrderByDescending(i => i.InstanceId).Skip(Skip(page)).Take(Take(page)).Select(i => new { i.InstanceId, i.Title, i.DefinitionName, i.Status, i.PauseReason, i.InitiatorId, i.StartTime, i.EndTime }).ToListAsync();
+        var rows = await q.OrderByDescending(i => i.InstanceId).Skip(Skip(page)).Take(Take(page)).Select(i => new { i.InstanceId, i.DocNo, i.Title, i.DefinitionName, i.Status, i.PauseReason, i.InitiatorId, i.StartTime, i.EndTime }).ToListAsync();
         return Page(await WithNames(rows, r => r.InitiatorId), total);
     }
 
@@ -277,7 +277,7 @@ public class WfInstanceController : WorkflowControllerBase
         foreach (var f in HttpContext.RequestServices.GetServices<IWorkflowDataFilter>()) filteredData = await f.FilterAsync(i, me, filteredData, HttpContext.RequestAborted);
         return Ok(AjaxResult.Success("操作成功", new
         {
-            i.InstanceId, i.Title, i.DefinitionCode, i.DefinitionName, i.Version, i.BusinessKey, i.Status, i.PauseReason, i.StartTime, i.EndTime, i.InitiatorId, initiator = N(i.InitiatorId),
+            i.InstanceId, i.DocNo, i.Title, i.DefinitionCode, i.DefinitionName, i.Version, i.BusinessKey, i.Status, i.PauseReason, i.StartTime, i.EndTime, i.InitiatorId, initiator = N(i.InitiatorId),
             data = filteredData,
             tasks = tasks.Select(t => new { t.TaskId, t.NodeId, t.NodeName, t.AssigneeId, assignee = N(t.AssigneeId), t.Kind, t.Status, t.Action, t.Comment, t.CreateTime, t.DueTime, t.FinishTime }),
             logs = logs.Select(l => new { l.LogId, l.NodeName, l.UserId, user = N(l.UserId), l.Action, l.Comment, l.CreateTime })

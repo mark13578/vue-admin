@@ -18,6 +18,8 @@ public sealed class StartRequest
     /// <summary>表單資料：條件分支與「表單欄位」簽核人會讀它。</summary>
     public Dictionary<string, object?>? Data { get; set; }
     public string? BusinessKey { get; set; }
+    /// <summary>業務單號（選填），顯示在單據列表與明細。</summary>
+    public string? DocNo { get; set; }
 }
 
 public static class WfActions
@@ -99,7 +101,7 @@ public class WorkflowEngine : IWorkflowService
 
         var inst = new WfInstance
         {
-            DefinitionId = def.DefinitionId, DefinitionCode = def.Code, DefinitionName = def.Name, Version = def.Version, Title = title, BusinessKey = req.BusinessKey,
+            DefinitionId = def.DefinitionId, DefinitionCode = def.Code, DefinitionName = def.Name, Version = def.Version, Title = title, BusinessKey = req.BusinessKey, DocNo = string.IsNullOrWhiteSpace(req.DocNo) ? null : req.DocNo.Trim(),
             InitiatorId = user.UserId, InitiatorDeptId = user.DeptId, DataJson = JsonSerializer.Serialize(req.Data ?? new(), Json), StartTime = DateTime.UtcNow
         };
         _db.Instances.Add(inst);

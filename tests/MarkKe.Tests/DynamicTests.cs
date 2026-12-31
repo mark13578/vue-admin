@@ -596,4 +596,71 @@ public class DynamicTests : IClassFixture<ApiFactory>, IDisposable
         var after = (await J(await admin.GetAsync($"/dyn/task/instance/{inst}"))).GetProperty("data");
         Assert.False(after.GetProperty("editable").GetBoolean());
     }
+
+    // ================================================================ 單號規則
+    [Fact]
+    public async Task Serial_numbers_follow_rules_scope_by_field_and_are_never_reused()
+    {
+        var (app, admin) = await Start();
+        var code = Code("sn");
+        var ym = DateTime.Now.ToString("yyyyMM");
+
+        // 規則檢查
+        var bad = await J(await admin.PostAsJsonAsync("/dyn/form/validate", new { code, name = "x", kind = "single", fields = new object[] {
+            F("no", "單號", "serial", new { serial = new { pattern = "AB-{yyyyMM}", reset = "month" } }), F("no2", "單號2", "serial", new { serial = new { pattern = "{0000}{00}{zzz}", reset = "week" } }), F("no3", "單號3", "serial", new { serial = new { pattern = "{field:nope}-{000}" } }), F("a", "甲") } }));
+        var errs = string.Join("|", bad.GetProperty("data").EnumerateArray().Select(e => e.GetString()));
+        Assert.Contains("有且只有一個流水號", errs); Assert.Contains("看不懂的代號", errs); Assert.Contains("歸零時機", errs); Assert.Contains("不存在的欄位", errs);
+
+        await Design(admin, new { code, name = "單號測試", kind = "single", titleField = "title", fields = new object[]
+        {
+            F("no", "單號", "serial", new { serial = new { pattern = "PO-{yyyyMM}-{field:dept}-{000}", reset = "month" } }),
+            F("title", "標題", "string", new { required = true }), F("dept", "部門碼", "string", new { required = true })
+        } });
+        async Task<(long Id, string No)> Add(string dept)
+        {
+            var r = await J(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { title = "t", dept, no = "我自己填的" }));      // 請求裡的單號會被忽略
+            Assert.Equal(200, r.GetProperty("code").GetInt32());
+            var id = r.GetProperty("data").GetProperty("id").GetInt64();
+            return (id, (await J(await admin.GetAsync($"/dyn/data/{code}/{id}"))).GetProperty("data").GetProperty("no").GetString()!);
+        }
+        var a1 = await Add("A"); var a2 = await Add("A"); var b1 = await Add("B");
+        Assert.Equal($"PO-{ym}-A-001", a1.No); Assert.Equal($"PO-{ym}-A-002", a2.No); Assert.Equal($"PO-{ym}-B-001", b1.No);   // 各部門各自計數
+
+        // 修改不會換號；也改不了
+        await admin.PutAsJsonAsync($"/dyn/data/{code}/{a1.Id}", new { title = "改", dept = "A", no = "X" });
+        Assert.Equal($"PO-{ym}-A-001", (await J(await admin.GetAsync($"/dyn/data/{code}/{a1.Id}"))).GetProperty("data").GetProperty("no").GetString());
+
+        // 刪掉最後一筆，號碼不重複使用
+        await admin.DeleteAsync($"/dyn/data/{code}/{a2.Id}");
+        Assert.Equal($"PO-{ym}-A-003", (await Add("A")).No);
+
+        // 缺少規則引用的欄位值 → 儲存失敗，而且不會吃掉號碼
+        Assert.Contains("部門碼", await Err(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { title = "t" })));
+        Assert.Equal($"PO-{ym}-A-004", (await Add("A")).No);
+
+        // 同時儲存：號碼不重複
+        var tasks = Enumerable.Range(0, 8).Select(_ => Add("C")).ToArray();
+        var all = (await Task.WhenAll(tasks)).Select(x => x.No).ToList();
+        Assert.Equal(8, all.Distinct().Count());
+    }
+
+    [Fact]
+    public async Task Serial_number_becomes_the_workflow_document_number()
+    {
+        var (_, admin) = await Start();
+        var flow = Code("snflow");
+        var graph = new { nodes = new object[] { new { id = "s", type = "start" }, new { id = "a", type = "approval", name = "簽", selfRule = "allow", approvers = new[] { new { type = "user", userId = 1 } } }, new { id = "e", type = "end" } }, edges = new object[] { new { from = "s", to = "a" }, new { from = "a", to = "e" } } };
+        var did = (await J(await admin.PostAsJsonAsync("/wf/definition", new { code = flow, name = "單號流程", graph }))).GetProperty("data").GetProperty("definitionId").GetInt64();
+        await admin.PostAsync($"/wf/definition/{did}/publish", null);
+        var code = Code("snw");
+        await Design(admin, new { code, name = "請假單", kind = "single", workflowCode = flow, fields = new object[] { F("no", "單號", "serial", new { serial = new { pattern = "LV{yy}{MM}{0000}", reset = "year" } }), F("who", "姓名") } });
+        var id = (await J(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { who = "A" }))).GetProperty("data").GetProperty("id").GetInt64();
+        var no = (await J(await admin.GetAsync($"/dyn/data/{code}/{id}"))).GetProperty("data").GetProperty("no").GetString()!;
+        Assert.Matches(@"^LV\d{4}0001$", no);
+        var inst = (await J(await admin.PostAsync($"/dyn/data/{code}/{id}/submit", null))).GetProperty("data").GetProperty("instanceId").GetInt64();
+        var d = (await J(await admin.GetAsync($"/wf/instance/{inst}"))).GetProperty("data");
+        Assert.Equal(no, d.GetProperty("docNo").GetString());
+        Assert.Contains(no, d.GetProperty("title").GetString());
+        Assert.Contains(no, (await J(await admin.GetAsync("/wf/todo"))).GetProperty("rows").EnumerateArray().First(r => r.GetProperty("instanceId").GetInt64() == inst).GetProperty("docNo").GetString());
+    }
 }

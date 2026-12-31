@@ -68,6 +68,7 @@
             <el-date-picker v-else-if="f.type === 'datetime'" v-model="form[f.name]" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" :disabled="f.readOnly" />
             <el-switch v-else-if="f.type === 'bool'" v-model="form[f.name]" :disabled="f.readOnly" />
             <ref-input v-else-if="['dict', 'user', 'dept'].includes(f.type)" v-model="form[f.name]" :field="f" :label="form[f.name + '__label']" />
+            <span v-else-if="f.type === 'serial'" style="color: #909399">{{ form[f.name] || '儲存後自動產生' }}</span>
             <el-select v-else-if="f.type === 'select'" v-model="form[f.name]" clearable :disabled="f.readOnly" style="width: 240px"><el-option v-for="o in f.options" :key="o.value" :label="o.label" :value="o.value" /></el-select>
           </el-form-item>
 

@@ -150,7 +150,7 @@ public partial class DynamicService
 
         var old = await _store.GetAsync(p.Def, p.Table, c.RowId, ct) ?? throw new ServiceException("資料不存在");
         var values = new Dictionary<string, object?>();
-        foreach (var f in p.Def.Fields.Where(f => CanEdit(f.Name)))
+        foreach (var f in p.Def.Fields.Where(f => f.Type != FieldTypes.Serial && CanEdit(f.Name)))
             if (TryGet(body, f.Name, out var raw)) values[f.Name] = Values.Coerce(RelaxRequired(f), raw);
         var row = new Dictionary<string, object?>(old);
         foreach (var kv in values) row[kv.Key] = kv.Value;

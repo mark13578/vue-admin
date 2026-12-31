@@ -6,8 +6,8 @@ namespace MarkKe.Dynamic;
 
 public static class FieldTypes
 {
-    public const string String = "string", Text = "text", Int = "int", Decimal = "decimal", Date = "date", DateTime = "datetime", Bool = "bool", Select = "select", Dict = "dict", User = "user", Dept = "dept";
-    public static readonly string[] All = [String, Text, Int, Decimal, Date, DateTime, Bool, Select, Dict, User, Dept];
+    public const string String = "string", Text = "text", Int = "int", Decimal = "decimal", Date = "date", DateTime = "datetime", Bool = "bool", Select = "select", Dict = "dict", User = "user", Dept = "dept", Serial = "serial";
+    public static readonly string[] All = [String, Text, Int, Decimal, Date, DateTime, Bool, Select, Dict, User, Dept, Serial];
 }
 
 public static class FormKinds
@@ -37,6 +37,8 @@ public class FieldDef
     public int Scale { get; set; } = 2;
     /// <summary>字典類型（<c>dict</c> 欄位用，對應「系統管理 → 字典管理」的字典類型）。</summary>
     public string? DictType { get; set; }
+    /// <summary>單號規則（<c>serial</c> 欄位用）。新增資料時由系統依規則產生，不能手動填、不能修改，一定唯一。</summary>
+    public SerialRule? Serial { get; set; }
     public bool Required { get; set; }
     public bool Unique { get; set; }
     public string? Default { get; set; }
@@ -114,6 +116,13 @@ public class FormDef
             if (!FieldTypes.All.Contains(f.Type)) errs.Add($"欄位「{who}」的型別不正確");
             if (f.Type == FieldTypes.String && (f.Length < 1 || f.Length > 2000)) errs.Add($"欄位「{who}」的長度要在 1 到 2000 之間（更長的請用「長文字」）");
             if (f.Type == FieldTypes.Decimal && (f.Scale < 0 || f.Scale > 8)) errs.Add($"欄位「{who}」的小數位數要在 0 到 8 之間");
+            if (f.Type == FieldTypes.Serial)
+            {
+                if (Kind == FormKinds.Detail) errs.Add($"明細表不支援單號欄位「{who}」");
+                if (f.Serial is null) errs.Add($"單號欄位「{who}」需要設定單號規則");
+                else foreach (var e in f.Serial.Validate(n => Fields.Any(x => x.Name == n && x.Type != FieldTypes.Serial))) errs.Add($"單號欄位「{who}」：{e}");
+                if (f.Required) errs.Add($"單號欄位「{who}」由系統產生，不用設必填");
+            }
             if (f.Type == FieldTypes.Dict && string.IsNullOrWhiteSpace(f.DictType)) errs.Add($"欄位「{who}」要指定字典類型");
             if (f.Type == FieldTypes.Select && (f.Options.Count == 0 || f.Options.Any(o => string.IsNullOrWhiteSpace(o.Value) || string.IsNullOrWhiteSpace(o.Label)) || f.Options.Select(o => o.Value).Distinct().Count() != f.Options.Count))
                 errs.Add($"下拉欄位「{who}」需要至少一個選項，且選項的值不能空白或重複");

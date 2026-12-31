@@ -52,6 +52,8 @@ public class WfInstance : WfEntity
     [Column("title"), MaxLength(200)] public string Title { get; set; } = "";
     /// <summary>對應的業務單據（讓其他模組找回自己的資料）。</summary>
     [Column("business_key"), MaxLength(100)] public string? BusinessKey { get; set; }
+    /// <summary>業務單號（給人看的單號，例如自訂表單的「單號」欄位）。空白時畫面顯示內碼 <see cref="InstanceId"/>。</summary>
+    [Column("doc_no"), MaxLength(100)] public string? DocNo { get; set; }
     [Column("initiator_id")] public long InitiatorId { get; set; }
     [Column("initiator_dept_id")] public long? InitiatorDeptId { get; set; }
     /// <summary>表單資料（JSON 物件），條件分支與「表單欄位」簽核人會讀它。</summary>

@@ -8,7 +8,7 @@
           <el-descriptions-item label="業務編號">{{ d.businessKey || '—' }}</el-descriptions-item>
           <el-descriptions-item label="起單時間">{{ fmt(d.startTime) }}</el-descriptions-item>
           <el-descriptions-item label="結束時間">{{ fmt(d.endTime) || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="單號">{{ d.instanceId }}</el-descriptions-item>
+          <el-descriptions-item label="單號">{{ d.docNo || d.instanceId }}</el-descriptions-item>
           <el-descriptions-item v-if="Object.keys(d.data || {}).length && !isDyn" label="表單資料" :span="3">
             <el-tag v-for="(v, k) in d.data" :key="k" type="info" style="margin-right: 6px">{{ k }}：{{ typeof v === 'object' ? JSON.stringify(v) : v }}</el-tag>
           </el-descriptions-item>

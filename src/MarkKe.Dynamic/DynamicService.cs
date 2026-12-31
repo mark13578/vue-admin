@@ -80,6 +80,7 @@ public partial class DynamicService
         var request = new Dictionary<string, object?>();
         foreach (var f in p.Def.Fields)
         {
+            if (f.Type == FieldTypes.Serial) continue;                      // 單號由系統產生，不吃請求值
             if (!f.InForm || f.ReadOnly) { if (old is null && f.Default is not null) request[f.Name] = Values.Coerce(RelaxRequired(f), f.Default); continue; }
             if (TryGet(body, f.Name, out var raw)) request[f.Name] = Values.Coerce(f, raw);
             else if (old is null) request[f.Name] = f.Default is not null ? Values.Coerce(f, f.Default) : Values.Coerce(f, null);
@@ -124,6 +125,9 @@ public partial class DynamicService
 
         // 4) 寫入（主表與明細同一個交易）
         await using var tx = await _store.BeginAsync(ct);
+        if (old is null)
+            foreach (var f in p.Def.Fields.Where(f => f.Type == FieldTypes.Serial && f.Serial is not null))
+                values[f.Name] = await NextSerialNoAsync(p.Def, f, row, ct);
         long rid;
         if (id is { } uid) { await _store.UpdateAsync(p.Table, uid, values, ct); rid = uid; }
         else rid = await _store.InsertAsync(p.Table, values, ct);
@@ -154,6 +158,21 @@ public partial class DynamicService
         var changed = await RuleRunner.RunAsync(p.Def, "afterSave", saved, _sp, null, ct);
         if (changed.Count > 0) await _store.UpdateAsync(p.Table, rid, changed, ct);
         return rid;
+    }
+
+    /// <summary>依單號規則產生下一個單號（在儲存交易裡取號）。</summary>
+    private async Task<string> NextSerialNoAsync(FormDef def, FieldDef f, IDictionary<string, object?> row, CancellationToken ct)
+    {
+        var rule = f.Serial!; var code = def.Code;
+        string FieldValue(string name)
+        {
+            var v = row.TryGetValue(name, out var x) ? Values.Plain(x) : null;
+            var s = v is DateTime dt ? dt.ToString("yyyy-MM-dd") : Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture);
+            return string.IsNullOrWhiteSpace(s) ? throw new ServiceException($"「{f.Label}」要用到「{def.Field(name)?.Label ?? name}」的值，請先填寫") : s.Trim();
+        }
+        var now = DateTime.Now;
+        var seq = await _store.NextSerialAsync(TenantId, code, f.Name, rule.ScopeKey(now, FieldValue), ct);
+        return rule.Render(now, seq, FieldValue);
     }
 
     private static FieldDef RelaxRequired(FieldDef f) => new() { Name = f.Name, Label = f.Label, Type = f.Type, Length = f.Length, Scale = f.Scale, Options = f.Options, Required = false };

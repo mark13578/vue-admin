@@ -75,6 +75,7 @@
                 <el-input-number v-if="row.type === 'string'" v-model="row.length" :min="1" :max="2000" controls-position="right" size="small" style="width: 110px" />
                 <el-input-number v-else-if="row.type === 'decimal'" v-model="row.scale" :min="0" :max="8" controls-position="right" size="small" style="width: 110px" />
                 <el-button v-else-if="row.type === 'select'" size="small" @click="editOptions(row)">選項（{{ row.options?.length || 0 }}）</el-button>
+                <el-button v-else-if="row.type === 'serial'" size="small" @click="editSerial(row)">{{ row.serial?.pattern || '設定規則' }}</el-button>
                 <el-select v-else-if="row.type === 'dict'" v-model="row.dictType" filterable placeholder="字典類型" size="small" style="width: 130px"><el-option v-for="t in dictTypes" :key="t.dictType" :label="`${t.dictName}（${t.dictType}）`" :value="t.dictType" /></el-select>
               </template>
             </el-table-column>
@@ -131,6 +132,19 @@
       </el-tabs>
     </el-dialog>
 
+    <el-dialog v-model="serialOpen" title="單號規則" width="560px" append-to-body>
+      <el-form label-width="90px">
+        <el-form-item label="規則"><el-input v-model="serialRow.serial.pattern" maxlength="80" placeholder="PO-{yyyyMM}-{0000}" /></el-form-item>
+        <el-form-item label="預覽"><b>{{ serialPreview }}</b></el-form-item>
+        <el-form-item label="流水號歸零"><el-radio-group v-model="serialRow.serial.reset"><el-radio-button label="none">不歸零</el-radio-button><el-radio-button label="year">每年</el-radio-button><el-radio-button label="month">每月</el-radio-button><el-radio-button label="day">每日</el-radio-button></el-radio-group></el-form-item>
+        <div class="hint" style="line-height: 1.8">
+          可用代號：<code>{yyyy}</code> <code>{yy}</code> <code>{MM}</code> <code>{dd}</code>（日期，可組合如 <code>{yyyyMM}</code>、<code>{yyMMdd}</code>）、<code>{0000}</code>（流水號，幾個 0 就補幾位，必須有一個）、<code>{field:欄位名}</code>（用欄位的值，且依這個值各自編號，例如各部門各一組）。<br />
+          例：<code>PO-{yyyyMM}-{0000}</code>、<code>{field:dept}{yyMM}{000}</code>。單號在新增時自動產生，不能手動填、不能修改，也不會重複使用。
+        </div>
+      </el-form>
+      <template #footer><el-button type="primary" @click="serialOpen = false">確定</el-button></template>
+    </el-dialog>
+
     <el-dialog v-model="optOpen" title="下拉選項" width="480px" append-to-body>
       <div class="hint" style="margin-bottom: 8px">每行一個選項，格式「值=顯示名稱」，例如 A=甲級。只寫一個字就當成值與名稱相同。</div>
       <el-input v-model="optText" type="textarea" :rows="8" />
@@ -140,7 +154,7 @@
 </template>
 
 <script setup name="DynamicDesigner">
-import { ref, reactive, getCurrentInstance } from 'vue'
+import { ref, reactive, computed, getCurrentInstance } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { listForms, getForm, saveForm, validateForm, publishForm, delForm, exportForm, publishedForms } from '@/api/dynamic'
 import { startable } from '@/api/workflow'
@@ -148,7 +162,7 @@ import { optionselect as dictTypeOptions } from '@/api/system/dict/type'
 
 const { proxy } = getCurrentInstance()
 const KINDS = { single: '單表', master: '主表', detail: '明細表', tree: '樹表' }
-const TYPES = { string: '文字', text: '長文字', int: '整數', decimal: '小數', date: '日期', datetime: '日期時間', bool: '是／否', select: '下拉', dict: '字典', user: '使用者', dept: '部門' }
+const TYPES = { string: '文字', text: '長文字', int: '整數', decimal: '小數', date: '日期', datetime: '日期時間', bool: '是／否', select: '下拉', dict: '字典', user: '使用者', dept: '部門', serial: '單號' }
 const ON = { beforeSave: '儲存前', afterSave: '儲存後', afterApproved: '簽核核准後', afterRejected: '簽核否決後' }
 const OPS = [{ value: 'eq', label: '等於' }, { value: 'ne', label: '不等於' }, { value: 'gt', label: '大於' }, { value: 'ge', label: '大於等於' }, { value: 'lt', label: '小於' }, { value: 'le', label: '小於等於' }, { value: 'in', label: '屬於（逗號分隔）' }, { value: 'contains', label: '包含' }, { value: 'empty', label: '是空的' }, { value: 'notEmpty', label: '不是空的' }]
 
@@ -161,6 +175,7 @@ const publishedNames = ref(new Set())
 const def = ref(blankDef())
 const masters = ref([]); const flows = ref([]); const dictTypes = ref([])
 const fileRef = ref(null)
+const serialOpen = ref(false); const serialRow = ref({ serial: {} })
 const optOpen = ref(false); const optText = ref(''); let optRow = null
 
 function blankDef() { return { code: '', name: '', kind: 'single', parentCode: null, titleField: null, workflowCode: null, icon: 'form', remark: '', fields: [], rules: [] } }
@@ -187,6 +202,12 @@ const isPublishedField = row => published.value && publishedNames.value.has(row.
 function addField() { def.value.fields.push({ name: '', label: '', type: 'string', length: 100, scale: 2, required: false, unique: false, inList: true, inSearch: false, searchMode: '', inForm: true, readOnly: false, sortable: false, options: [] }) }
 function move(i, d) { const a = def.value.fields; [a[i], a[i + d]] = [a[i + d], a[i]] }
 
+function editSerial(row) { row.serial ||= { pattern: '{yyyyMM}-{0000}', reset: 'month' }; row.required = false; row.unique = false; serialRow.value = row; serialOpen.value = true }
+const serialPreview = computed(() => {
+  const s = serialRow.value.serial || {}; const n = new Date(); const z = (v, l = 2) => String(v).padStart(l, '0')
+  const map = { yyyy: n.getFullYear(), yy: z(n.getFullYear() % 100), MM: z(n.getMonth() + 1), dd: z(n.getDate()), yyyyMM: n.getFullYear() + z(n.getMonth() + 1), yyMM: z(n.getFullYear() % 100) + z(n.getMonth() + 1), yyMMdd: z(n.getFullYear() % 100) + z(n.getMonth() + 1) + z(n.getDate()), yyyyMMdd: n.getFullYear() + z(n.getMonth() + 1) + z(n.getDate()) }
+  return (s.pattern || '').replace(/\{([^{}]*)\}/g, (m, t) => /^0+$/.test(t) ? z(1, t.length) : /^field:/.test(t) ? '〈' + t.slice(6) + '〉' : (map[t] ?? m))
+})
 function editOptions(row) { optRow = row; optText.value = (row.options || []).map(o => o.value === o.label ? o.value : `${o.value}=${o.label}`).join('\n'); optOpen.value = true }
 function saveOptions() {
   optRow.options = optText.value.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const i = l.indexOf('='); return i < 0 ? { value: l, label: l } : { value: l.slice(0, i).trim(), label: l.slice(i + 1).trim() } })
@@ -195,7 +216,7 @@ function saveOptions() {
 
 function payload() {
   const d = JSON.parse(JSON.stringify(def.value))
-  for (const f of d.fields) { if (f.type !== 'select') f.options = []; if (f.type !== 'dict') f.dictType = null; if (!f.inSearch) f.searchMode = ''; else if (!f.searchMode && ['string', 'text'].includes(f.type)) f.searchMode = 'like'; else if (!f.searchMode && ['int', 'decimal', 'select', 'bool', 'dict', 'user', 'dept'].includes(f.type)) f.searchMode = f.type === 'int' || f.type === 'decimal' ? 'range' : 'eq'; if (f.default === '') f.default = null }
+  for (const f of d.fields) { if (f.type !== 'select') f.options = []; if (f.type !== 'dict') f.dictType = null; if (f.type !== 'serial') f.serial = null; else { f.serial ||= { pattern: '{yyyyMM}-{0000}', reset: 'month' }; f.required = false }; if (!f.inSearch) f.searchMode = ''; else if (!f.searchMode && ['string', 'text'].includes(f.type)) f.searchMode = 'like'; else if (!f.searchMode && ['int', 'decimal', 'select', 'bool', 'dict', 'user', 'dept'].includes(f.type)) f.searchMode = f.type === 'int' || f.type === 'decimal' ? 'range' : 'eq'; if (f.default === '') f.default = null }
   if (d.kind !== 'detail') d.parentCode = null
   if (d.kind === 'detail') d.workflowCode = null
   if (!d.workflowCode) d.workflowCode = null

@@ -64,7 +64,7 @@ public class DynamicStore
         foreach (var f in def.Fields) Add(f.Name, d.ColumnType(f));
         foreach (var (n, t) in pending) { await ExecAsync(d.AddColumn(table, n, t), null, ct); _log.LogInformation("描述式表單 {Table} 新增欄位 {Column}", table, n); }
 
-        foreach (var f in def.Fields.Where(f => f.Unique)) await TryIndexAsync(d.CreateUniqueIndex(table, f.Name), ct);
+        foreach (var f in def.Fields.Where(f => f.Unique || f.Type == FieldTypes.Serial)) await TryIndexAsync(d.CreateUniqueIndex(table, f.Name), ct);
         if (def.Kind == FormKinds.Detail) await TryIndexAsync(d.CreateIndex(table, SystemColumns.MasterId), ct);
         if (def.Kind == FormKinds.Tree) await TryIndexAsync(d.CreateIndex(table, SystemColumns.ParentId), ct);
         if (!string.IsNullOrWhiteSpace(def.WorkflowCode)) await TryIndexAsync(d.CreateIndex(table, SystemColumns.WfInstanceId), ct);
@@ -158,6 +158,18 @@ public class DynamicStore
         var sql = $"SELECT COUNT(*) FROM {Dialect.Q(table)} WHERE {Dialect.Q(column)} = @p0";
         if (exceptId is { } id) { ps.Add(id); sql += $" AND {Dialect.Q(SystemColumns.Id)} <> @p1"; }
         return Convert.ToInt64(await ScalarAsync(sql, ps, ct) ?? 0L, CultureInfo.InvariantCulture) > 0;
+    }
+
+    /// <summary>取下一個流水號（與呼叫端同一個交易，儲存失敗就一起回復，不會跳號；同時有人取號時會排隊）。</summary>
+    public async Task<long> NextSerialAsync(long tenantId, string formCode, string field, string scopeKey, CancellationToken ct = default)
+    {
+        const string T = "dyn_serial";
+        var d = Dialect;
+        var key = new object?[] { tenantId, formCode, field, scopeKey };
+        await ExecAsync(d.InsertIfMissing(T, ["tenant_id", "form_code", "field", "scope_key", "seq_no"], ["@p0", "@p1", "@p2", "@p3", "@p4"], ["tenant_id", "form_code", "field", "scope_key"], ["@p0", "@p1", "@p2", "@p3"]), [.. key, 0L], ct);
+        var where = $"{d.Q("tenant_id")} = @p0 AND {d.Q("form_code")} = @p1 AND {d.Q("field")} = @p2 AND {d.Q("scope_key")} = @p3";
+        await ExecAsync($"UPDATE {d.Q(T)} SET {d.Q("seq_no")} = {d.Q("seq_no")} + 1 WHERE {where}", key, ct);
+        return Convert.ToInt64(await ScalarAsync($"SELECT {d.Q("seq_no")} FROM {d.Q(T)} WHERE {where}", key, ct) ?? 0L, CultureInfo.InvariantCulture);
     }
 
     public async Task<long?> FindIdAsync(string table, string column, object? value, CancellationToken ct = default)

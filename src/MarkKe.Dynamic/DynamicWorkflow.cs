@@ -23,8 +23,15 @@ public partial class DynamicService
         foreach (var f in p.Def.Fields) if (row.TryGetValue(f.Name, out var v)) data[f.Name] = v;
         var title = $"{p.Def.Name}：" + (p.Def.TitleField is { } tf && row.TryGetValue(tf, out var tv) && tv is not null ? Convert.ToString(tv) : "#" + id);
 
+        var serialField = p.Def.Fields.FirstOrDefault(f => f.Type == FieldTypes.Serial);
+        var docNo = serialField is not null ? Convert.ToString(row.GetValueOrDefault(serialField.Name)) : null;
+        if (!string.IsNullOrEmpty(docNo))                                   // 有單號：標題以單號為主，待辦列表才認得出是哪一張
+        {
+            var extra = p.Def.TitleField is { } tf2 && row.TryGetValue(tf2, out var tv2) && tv2 is not null ? " " + Convert.ToString(tv2) : "";
+            title = $"{p.Def.Name}：{docNo}{extra}";
+        }
         var wf = _sp.GetRequiredService<IWorkflowService>();
-        var inst = await wf.StartAsync(new StartRequest { DefinitionCode = p.Def.WorkflowCode!, InitiatorId = user.UserId, Title = title, Data = data, BusinessKey = BusinessKeyOf(code, id) }, ct);
+        var inst = await wf.StartAsync(new StartRequest { DefinitionCode = p.Def.WorkflowCode!, InitiatorId = user.UserId, Title = title, Data = data, BusinessKey = BusinessKeyOf(code, id), DocNo = docNo }, ct);
         // 流程可能一起單就結束（例如全部略過）：以起單後的實際狀態為準
         var status = inst.Status;
         await _store.UpdateAsync(p.Table, id, new() { [SystemColumns.WfInstanceId] = inst.InstanceId, [SystemColumns.WfStatus] = status }, ct);

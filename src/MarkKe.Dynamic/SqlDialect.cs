@@ -33,7 +33,7 @@ public sealed class SqlDialect
 
     public string ColumnType(FieldDef f) => f.Type switch
     {
-        FieldTypes.String or FieldTypes.Select or FieldTypes.Dict => Provider switch { Kind.Sqlite => "TEXT", Kind.SqlServer => $"NVARCHAR({Math.Max(f.Length, f.Type != FieldTypes.String ? 100 : 1)})", _ => $"VARCHAR({Math.Max(f.Length, f.Type != FieldTypes.String ? 100 : 1)})" },
+        FieldTypes.String or FieldTypes.Select or FieldTypes.Dict or FieldTypes.Serial => Provider switch { Kind.Sqlite => "TEXT", Kind.SqlServer => $"NVARCHAR({Math.Max(f.Length, f.Type != FieldTypes.String ? 100 : 1)})", _ => $"VARCHAR({Math.Max(f.Length, f.Type != FieldTypes.String ? 100 : 1)})" },
         FieldTypes.Text => Provider switch { Kind.MySql => "LONGTEXT", Kind.SqlServer => "NVARCHAR(MAX)", _ => "TEXT" },
         FieldTypes.Int or FieldTypes.User or FieldTypes.Dept => Provider switch { Kind.Sqlite or Kind.Postgres => "BIGINT", Kind.MySql => "BIGINT", _ => "BIGINT" },
         FieldTypes.Decimal => Provider == Kind.Sqlite ? "NUMERIC" : $"DECIMAL(24,{f.Scale})",
@@ -75,6 +75,21 @@ public sealed class SqlDialect
     public string Page(int offset, int size) => Provider == Kind.SqlServer
         ? $" OFFSET {offset} ROWS FETCH NEXT {size} ROWS ONLY"
         : $" LIMIT {size} OFFSET {offset}";
+
+    /// <summary>不存在才新增（用主鍵以外的唯一組合判斷），已存在就什麼都不做；各資料庫都不會因重複而讓交易失敗。</summary>
+    public string InsertIfMissing(string table, string[] columns, string[] paramNames, string[] keyColumns, string[] keyParams)
+    {
+        var cols = string.Join(", ", columns.Select(Q)); var vals = string.Join(", ", paramNames);
+        switch (Provider)
+        {
+            case Kind.Sqlite: return $"INSERT OR IGNORE INTO {Q(table)} ({cols}) VALUES ({vals})";
+            case Kind.MySql: return $"INSERT IGNORE INTO {Q(table)} ({cols}) VALUES ({vals})";
+            case Kind.Postgres: return $"INSERT INTO {Q(table)} ({cols}) VALUES ({vals}) ON CONFLICT DO NOTHING";
+            default:
+                var where = string.Join(" AND ", keyColumns.Select((c, i) => $"{Q(c)} = {keyParams[i]}"));
+                return $"IF NOT EXISTS (SELECT 1 FROM {Q(table)} WITH (UPDLOCK, HOLDLOCK) WHERE {where}) INSERT INTO {Q(table)} ({cols}) VALUES ({vals})";
+        }
+    }
 
     /// <summary>新增一列並取得自動編號。PostgreSQL／SQL Server 可在同一批次取回；SQLite／MySQL 要接著查。</summary>
     public (string Sql, bool ReturnsId) Insert(string table, IReadOnlyList<string> columns, IReadOnlyList<string> paramNames)
