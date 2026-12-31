@@ -475,18 +475,30 @@ public class WorkflowEngine : IWorkflowService
     {
         var now = DateTime.UtcNow;
         var dueIds = await _db.Tasks.AsNoTracking().Where(t => t.Status == "pending" && !t.Reminded && t.DueTime != null && t.DueTime < now).OrderBy(t => t.TaskId).Select(t => t.TaskId).Take(200).ToListAsync(ct);
-        var due = dueIds;
+        var handled = 0;
         foreach (var taskId in dueIds)
         {
-            var t = await _db.Tasks.FirstOrDefaultAsync(x => x.TaskId == taskId && x.Status == "pending" && !x.Reminded, ct);
-            if (t is null) continue;
-            t.Reminded = true;
-            var inst = await _db.Instances.AsNoTracking().FirstAsync(i => i.InstanceId == t.InstanceId, ct);
-            await _db.SaveChangesAsync(ct);
-            await PublishAsync("wf.overdue", inst, t, ct: ct);
-            if (t.Kind != WfTaskKind.Resubmit && inst.Status == WfInstanceStatus.Running) await AutoHandleAsync(inst, t, ct);
+            try
+            {
+                // 先「搶下」這筆待辦：只有把 Reminded 從 false 改成 true 成功的那一方才處理。
+                // 背景檢查服務與手動觸發（或多台伺服器）同時跑時，同一筆不會被處理兩次。
+                var claimed = await _db.Tasks.Where(x => x.TaskId == taskId && x.Status == "pending" && !x.Reminded)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.Reminded, true), ct);
+                if (claimed == 0) continue;
+                var t = await _db.Tasks.AsNoTracking().FirstAsync(x => x.TaskId == taskId, ct);
+                var inst = await _db.Instances.AsNoTracking().FirstAsync(i => i.InstanceId == t.InstanceId, ct);
+                handled++;
+                await PublishAsync("wf.overdue", inst, t, ct: ct);
+                if (t.Kind != WfTaskKind.Resubmit && inst.Status == WfInstanceStatus.Running) await AutoHandleAsync(inst, t, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // 單筆失敗不影響其他待辦（已搶下的不會重複通知）
+                _log.LogWarning(ex, "逾時處理失敗（待辦 {Task}）", taskId);
+                _db.ChangeTracker.Clear();
+            }
         }
-        return due.Count;
+        return handled;
     }
 
     /// <summary>逾時自動處理：依節點設定同意、退回起單人、否決，或轉給上級主管。失敗只記錄，單據維持原狀（已通知）。</summary>
