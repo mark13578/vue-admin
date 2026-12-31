@@ -124,3 +124,85 @@ public class ExtensionTests : IClassFixture<ApiFactory>
         Assert.NotEqual(200, (await J(await c.GetAsync("/system/extension/list"))).GetProperty("code").GetInt32());   // 清單是平台專用
     }
 }
+
+/// <summary>教學範例「客戶管理」模組：資料表、增刪改查、租戶隔離、權限。</summary>
+public class CrmSampleTests : IClassFixture<ApiFactory>
+{
+    private readonly ApiFactory _f;
+    public CrmSampleTests(ApiFactory f) => _f = f;
+
+    private static async Task<JsonElement> J(HttpResponseMessage r) => await r.Content.ReadFromJsonAsync<JsonElement>();
+    private static int Code(JsonElement j) => j.GetProperty("code").GetInt32();
+
+    private WebApplicationFactory<Program> Multi() => _f.WithWebHostBuilder(b =>
+    {
+        b.UseSetting("Extensions:Path", Path.Combine(AppContext.BaseDirectory, "ext"));
+        b.UseSetting("Tenant:Enabled", "true");
+    });
+
+    private static async Task<HttpClient> LoginAsync(WebApplicationFactory<Program> f, string user, string pwd, string? tenant)
+    {
+        await PolicyTestHelper.SetAsync(f.Services, p => p.CaptchaEnabled = false);
+        if (tenant is not null) await PolicyTestHelper.SetAsync(f.Services, p => p.CaptchaEnabled = false, tenant);
+        var c = f.CreateClient();
+        var j = await J(await c.PostAsJsonAsync("/login", new { username = user, password = pwd, code = "", uuid = "", tenantCode = tenant }));
+        Assert.Equal(200, Code(j));
+        c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", j.GetProperty("token").GetString());
+        return c;
+    }
+
+    [Fact]
+    public async Task Crm_module_creates_its_table_and_supports_crud_with_validation()
+    {
+        using var f = Multi();
+        var c = await LoginAsync(f, "admin", "admin123", null);
+
+        Assert.Equal(200, Code(await J(await c.PostAsJsonAsync("/crm/customer", new { customerName = "大明科技", phone = "0912000111", email = "a@b.com", status = "0" }))));
+        Assert.NotEqual(200, Code(await J(await c.PostAsJsonAsync("/crm/customer", new { customerName = "大明科技", status = "0" }))));      // 名稱重複
+        Assert.NotEqual(200, Code(await J(await c.PostAsJsonAsync("/crm/customer", new { customerName = "  ", status = "0" }))));           // 名稱空白
+        Assert.NotEqual(200, Code(await J(await c.PostAsJsonAsync("/crm/customer", new { customerName = "壞狀態", status = "9" }))));
+        Assert.Equal(200, Code(await J(await c.PostAsJsonAsync("/crm/customer", new { customerName = "小華工作室", status = "1" }))));
+
+        var all = await J(await c.GetAsync("/crm/customer/list?pageNum=1&pageSize=10"));
+        Assert.Equal(2, all.GetProperty("total").GetInt32());
+        Assert.Equal(1, (await J(await c.GetAsync("/crm/customer/list?customerName=大明"))).GetProperty("total").GetInt32());
+        Assert.Equal(1, (await J(await c.GetAsync("/crm/customer/list?status=1"))).GetProperty("total").GetInt32());
+
+        var id = all.GetProperty("rows").EnumerateArray().Single(r => r.GetProperty("customerName").GetString() == "大明科技").GetProperty("customerId").GetInt64();
+        Assert.Equal(200, Code(await J(await c.PutAsJsonAsync("/crm/customer", new { customerId = id, customerName = "大明科技股份有限公司", status = "0", phone = "02-1234" }))));
+        Assert.Equal("大明科技股份有限公司", (await J(await c.GetAsync("/crm/customer/" + id))).GetProperty("data").GetProperty("customerName").GetString());
+
+        Assert.Equal(200, Code(await J(await c.DeleteAsync("/crm/customer/" + id))));
+        Assert.Equal(1, (await J(await c.GetAsync("/crm/customer/list"))).GetProperty("total").GetInt32());
+
+        // 重複啟動（再跑一次 InitializeAsync）不會重建資料表、也不會丟掉資料
+        var ext = f.Services.GetRequiredService<IReadOnlyList<ExtensionInfo>>().Single(e => e.Name == "客戶管理");
+        using var scope = f.Services.CreateScope();
+        await ext.Instance!.InitializeAsync(scope.ServiceProvider, CancellationToken.None);
+        var db = scope.ServiceProvider.GetRequiredService<MarkKeDbContext>();
+        Assert.Equal(1, await db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS \"Value\" FROM crm_customer").SingleAsync());
+    }
+
+    [Fact]
+    public async Task Crm_customers_are_isolated_per_tenant_and_tenant_admins_get_the_permissions()
+    {
+        using var f = Multi();
+        var platform = await LoginAsync(f, "admin", "admin123", null);
+        Assert.Equal(200, Code(await J(await platform.PostAsJsonAsync("/system/tenant", new { tenantCode = "crm-a", tenantName = "A 公司", adminUserName = "boss", adminPassword = "Boss12345" }))));
+        Assert.Equal(200, Code(await J(await platform.PostAsJsonAsync("/crm/customer", new { customerName = "平台客戶", status = "0" }))));
+
+        var a = await LoginAsync(f, "boss", "Boss12345", "crm-a");
+        Assert.Equal(0, (await J(await a.GetAsync("/crm/customer/list"))).GetProperty("total").GetInt32());      // 看不到平台的客戶
+        Assert.Equal(200, Code(await J(await a.PostAsJsonAsync("/crm/customer", new { customerName = "平台客戶", status = "0" }))));   // 不同租戶可同名
+        Assert.Equal(1, (await J(await a.GetAsync("/crm/customer/list"))).GetProperty("total").GetInt32());
+
+        // 別的租戶的客戶不能改、不能刪
+        var platformId = (await J(await platform.GetAsync("/crm/customer/list"))).GetProperty("rows")[0].GetProperty("customerId").GetInt64();
+        Assert.NotEqual(200, Code(await J(await a.PutAsJsonAsync("/crm/customer", new { customerId = platformId, customerName = "被改了", status = "0" }))));
+        await a.DeleteAsync("/crm/customer/" + platformId);
+        Assert.Equal("平台客戶", (await J(await platform.GetAsync("/crm/customer/" + platformId))).GetProperty("data").GetProperty("customerName").GetString());
+
+        // 沒有權限的帳號不能用
+        Assert.Equal(401, Code(await J(await f.CreateClient().GetAsync("/crm/customer/list"))));
+    }
+}

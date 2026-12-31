@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 教學範例：客戶管理模組（完整的新增／查詢／修改／刪除）。教學見 docs/extensions-tutorial.md -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\MarkKe.Common\MarkKe.Common.csproj"><Private>false</Private></ProjectReference>
+    <ProjectReference Include="..\..\src\MarkKe.Data\MarkKe.Data.csproj"><Private>false</Private></ProjectReference>
+    <ProjectReference Include="..\..\src\MarkKe.Framework\MarkKe.Framework.csproj"><Private>false</Private></ProjectReference>
+  </ItemGroup>
+
+</Project>

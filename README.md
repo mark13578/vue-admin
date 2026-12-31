@@ -139,7 +139,7 @@ $env:Cache__RedisConnection="localhost:6379"
 
 ## 擴充模組（客製功能）
 
-客製功能做成獨立 `.dll`，放進安裝資料夾的 `Extensions`，重新啟動即自動載入，不用改核心程式，也不會被升級覆蓋。前端客製頁面放 `ui/src/views/custom/`。範例與完整說明見 [docs/extensions.md](docs/extensions.md)。
+客製功能做成獨立 `.dll`，放進安裝資料夾的 `Extensions`，重新啟動即自動載入，不用改核心程式，也不會被升級覆蓋。前端客製頁面放 `ui/src/views/custom/`。範例與教學（做一個客戶管理模組）見 [docs/extensions-tutorial.md](docs/extensions-tutorial.md)，規則與參考見 [docs/extensions.md](docs/extensions.md)。
 
 ## 登入原則
 

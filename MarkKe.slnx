@@ -9,6 +9,7 @@
     <Project Path="src/MarkKe.System/MarkKe.System.csproj" />
   </Folder>
   <Folder Name="/samples/">
+    <Project Path="samples/MarkKe.Sample.Crm/MarkKe.Sample.Crm.csproj" />
     <Project Path="samples/MarkKe.Sample.Extension/MarkKe.Sample.Extension.csproj" />
   </Folder>
   <Folder Name="/tests/">

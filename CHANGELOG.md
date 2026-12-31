@@ -26,6 +26,7 @@
 - 客製功能做成獨立 `.dll` 放進 `Extensions` 資料夾，重新啟動自動載入，不必改核心或重新建置：實作 `IMarkKeExtension`（`ConfigureServices` 註冊服務、`InitializeAsync` 建表與補選單），Controller 自動加入路由。選單用 `ExtensionMenus.EnsureAsync`（可重複執行、不覆寫、自動授權給租戶管理員）。
 - 載入或初始化失敗只略過該模組；`GET /system/extension/list`（平台管理員）可查載入狀態。`Extensions:Path`／`Extensions:Enabled` 可調整。
 - 前端客製頁面放 `ui/src/views/custom/`，選單元件路徑填 `custom/...`，需重新建置前端一次。
+- 教學 `docs/extensions-tutorial.md`：以可執行的「客戶管理」範例（`samples/MarkKe.Sample.Crm` + `ui/src/views/custom/crm`）帶著做資料表、增刪改查、選單權限、前端頁面與租戶隔離，有自動測試。新增輔助：`DbContextOptionsBuilder.UseMarkKeDatabase`（模組的 DbContext 跟著設定的資料庫）、`ExtensionTables.EnsureCreatedAsync`（第一次建表）。
 - 範例專案 `samples/MarkKe.Sample.Extension`；安裝程式建立 `Extensions` 資料夾，升級不會動它。說明見 `docs/extensions.md`。
 
 ### 登入原則（以租戶為單位）
