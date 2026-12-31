@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MarkKe.Common.Core.Domain;
@@ -148,6 +149,41 @@ public class DynDataController : DynBase
         var list = ids.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(long.Parse).ToList();
         await _svc.DeleteAsync(code, list, Me, HttpContext.RequestAborted);
         return Ok(AjaxResult.Success());
+    }
+
+    private const string XlsxType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+    /// <summary>匯出目前搜尋條件下的資料（表單 POST，與其他匯出頁一致）。</summary>
+    [Log(Title = "自訂表單匯出", BusinessType = BusinessType.Export)]
+    [HttpPost("export")]
+    public async Task<IActionResult> Export(string code)
+    {
+        Need($"dyn:{code}:export");
+        var q = new ListQuery();
+        foreach (var kv in Request.HasFormContentType ? Request.Form.AsEnumerable() : Enumerable.Empty<KeyValuePair<string, Microsoft.Extensions.Primitives.StringValues>>())
+            if (kv.Key is "orderBy") q.OrderBy = kv.Value.ToString();
+            else if (kv.Key is "isAsc") q.Asc = kv.Value.ToString() == "true";
+            else if (kv.Key is not ("pageNum" or "pageSize") && !string.IsNullOrEmpty(kv.Value.ToString())) q.Filters[kv.Key] = kv.Value.ToString();
+        return File(await _svc.ExportAsync(code, q, HttpContext.RequestAborted), XlsxType, code + ".xlsx");
+    }
+
+    [HttpPost("importTemplate")]
+    public async Task<IActionResult> Template(string code)
+    {
+        Need($"dyn:{code}:import");
+        return File(await _svc.TemplateAsync(code, HttpContext.RequestAborted), XlsxType, code + "_template.xlsx");
+    }
+
+    /// <summary>匯入 Excel。updateSupport=1 時依「唯一」欄位更新既有資料。</summary>
+    [Log(Title = "自訂表單匯入", BusinessType = BusinessType.Import)]
+    [HttpPost("importData")]
+    public async Task<IActionResult> Import(string code, IFormFile file, [FromQuery] int updateSupport = 0)
+    {
+        Need($"dyn:{code}:import");
+        if (file is null || file.Length == 0) throw new ServiceException("請選擇檔案");
+        await using var s = file.OpenReadStream();
+        var r = await _svc.ImportAsync(code, s, updateSupport == 1, Me, HttpContext.RequestAborted);
+        return Ok(AjaxResult.Success(DynamicService.ImportMessage(r)));
     }
 
     /// <summary>送去簽核（表單要綁定簽核流程）。回傳簽核單號。</summary>

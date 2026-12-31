@@ -20,6 +20,8 @@
       <el-row :gutter="10" class="mb8">
         <el-col :span="1.5"><el-button type="primary" plain icon="Plus" v-hasPermi="[p('add')]" @click="openAdd(0)">新增</el-button></el-col>
         <el-col :span="1.5"><el-button type="danger" plain icon="Delete" :disabled="!selected.length" v-hasPermi="[p('remove')]" @click="remove(selected)">刪除</el-button></el-col>
+        <el-col v-if="!isTree && def.kind !== 'detail'" :span="1.5"><el-button type="warning" plain icon="Download" v-hasPermi="[p('export')]" @click="exportData">匯出</el-button></el-col>
+        <el-col v-if="!isTree && def.kind !== 'detail'" :span="1.5"><el-button type="info" plain icon="Upload" v-hasPermi="[p('import')]" @click="importRef.open()">匯入</el-button></el-col>
       </el-row>
 
       <el-table v-loading="loading" :data="tableData" row-key="id" :tree-props="{ children: 'children' }" default-expand-all @selection-change="s => selected = s.map(r => r.id)" @sort-change="onSort">
@@ -41,6 +43,7 @@
       </el-table>
       <pagination v-show="!isTree && total > 0" :total="total" v-model:page="query.pageNum" v-model:limit="query.pageSize" @pagination="getList" />
 
+      <excel-import-dialog ref="importRef" :title="def.name + '匯入'" :action="`/dyn/data/${code}/importData`" :template-action="`/dyn/data/${code}/importTemplate`" :template-file-name="code + '_template'" update-support-label="已存在（依「唯一」欄位）的資料就更新" @success="getList" />
       <el-dialog v-model="open" :title="(form.id ? '修改' : '新增') + def.name" :width="meta.details.length ? '900px' : '600px'" append-to-body destroy-on-close>
         <el-form ref="formRef" :model="form" :rules="rules" label-width="110px">
           <el-form-item v-if="isTree" label="上層"><el-tree-select v-model="form.parentId" :data="treeOptions" node-key="id" :props="{ label: 'label', children: 'children' }" check-strictly default-expand-all style="width: 100%" /></el-form-item>
@@ -93,6 +96,7 @@ const query = reactive({ pageNum: 1, pageSize: 10 })
 const selected = ref([]); const open = ref(false); const busy = ref(false); const formRef = ref(null)
 const form = ref({ details: {} })
 const sort = ref({})
+const importRef = ref(null)
 
 const WF = { running: '簽核中', approved: '已核准', rejected: '已否決', withdrawn: '已撤回', returned: '被退回', paused: '暫停' }
 const wfTag = s => ({ running: 'primary', approved: 'success', rejected: 'danger', withdrawn: 'info', returned: 'warning', paused: 'danger' }[s] || 'info')
@@ -143,6 +147,7 @@ function getList() {
   api.value.list({ ...clean(query), ...sort.value }).then(r => { rows.value = r.rows; total.value = r.total }).finally(() => loading.value = false)
 }
 const clean = q => Object.fromEntries(Object.entries(q).filter(([, v]) => v !== '' && v !== null && v !== undefined))
+function exportData() { proxy.download(`/dyn/data/${code.value}/export`, { ...clean(query), ...sort.value, pageNum: undefined, pageSize: undefined }, `${code.value}_${Date.now()}.xlsx`) }
 function search() { query.pageNum = 1; getList() }
 function reset() { Object.keys(query).forEach(k => { if (!['pageNum', 'pageSize'].includes(k)) delete query[k] }); search() }
 function onSort({ prop, order }) { sort.value = order ? { orderBy: prop, isAsc: order === 'ascending' } : {}; getList() }

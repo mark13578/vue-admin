@@ -160,6 +160,12 @@ public class DynamicStore
         return Convert.ToInt64(await ScalarAsync(sql, ps, ct) ?? 0L, CultureInfo.InvariantCulture) > 0;
     }
 
+    public async Task<long?> FindIdAsync(string table, string column, object? value, CancellationToken ct = default)
+    {
+        var v = await ScalarAsync($"SELECT {Dialect.Q(SystemColumns.Id)} FROM {Dialect.Q(table)} WHERE {Dialect.Q(column)} = @p0 ORDER BY {Dialect.Q(SystemColumns.Id)}" + Dialect.Page(0, 1), [value], ct);
+        return v is null or DBNull ? null : Convert.ToInt64(v, CultureInfo.InvariantCulture);
+    }
+
     public async Task<long> CountChildrenAsync(string table, long parentId, CancellationToken ct = default)
         => Convert.ToInt64(await ScalarAsync($"SELECT COUNT(*) FROM {Dialect.Q(table)} WHERE {Dialect.Q(SystemColumns.ParentId)} = @p0", [parentId], ct) ?? 0L, CultureInfo.InvariantCulture);
 

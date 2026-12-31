@@ -387,4 +387,72 @@ public class DynamicTests : IClassFixture<ApiFactory>, IDisposable
         var pid = (await J(await admin.PostAsJsonAsync($"/dyn/data/{plain}", new { a = "x" }))).GetProperty("data").GetProperty("id").GetInt64();
         Assert.Contains("沒有綁定", await Err(await admin.PostAsync($"/dyn/data/{plain}/{pid}/submit", null)));
     }
+
+    // ================================================================ Excel 匯出入
+    [Fact]
+    public async Task Excel_export_template_and_import_round_trip()
+    {
+        var (_, admin) = await Start();
+        var code = Code("xls");
+        await Design(admin, new
+        {
+            code, name = "Excel", kind = "single", titleField = "sku",
+            fields = new object[]
+            {
+                F("sku", "料號", "string", new { required = true, unique = true, inSearch = true, searchMode = "like" }),
+                F("qty", "數量", "int"), F("due", "到期日", "date"), F("vip", "VIP", "bool"),
+                F("grade", "等級", "select", new { options = new[] { new { value = "A", label = "甲級" }, new { value = "B", label = "乙級" } } })
+            }
+        });
+        async Task<long> Add(object row) => (await J(await admin.PostAsJsonAsync($"/dyn/data/{code}", row))).GetProperty("data").GetProperty("id").GetInt64();
+        await Add(new { sku = "P-1", qty = 5, due = "2026-05-01", vip = true, grade = "A" });
+        await Add(new { sku = "P-2", qty = 7, due = "2026-06-02", vip = false, grade = "B" });
+
+        // 匯出：標題用顯示名稱，下拉顯示名稱，布林顯示是／否
+        var exp = await admin.PostAsync($"/dyn/data/{code}/export", new FormUrlEncodedContent(new Dictionary<string, string> { ["sku"] = "P-1" }));
+        Assert.Equal("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", exp.Content.Headers.ContentType!.MediaType);
+        var rows = MiniExcelLibs.MiniExcel.Query(await exp.Content.ReadAsStreamAsync(), useHeaderRow: true).Cast<IDictionary<string, object?>>().ToList();
+        Assert.Single(rows);
+        Assert.Equal("P-1", rows[0]["料號"]); Assert.Equal("甲級", rows[0]["等級"]); Assert.Equal("是", rows[0]["VIP"]);
+
+        // 範本：只有標題
+        var tpl = await admin.PostAsync($"/dyn/data/{code}/importTemplate", null);
+        var th = MiniExcelLibs.MiniExcel.Query(await tpl.Content.ReadAsStreamAsync(), useHeaderRow: true).Cast<IDictionary<string, object?>>().First().Keys;
+        Assert.Contains("料號", th); Assert.Contains("等級", th);
+
+        // 匯入：新增、依唯一欄位更新、錯誤列回報
+        var ms = new MemoryStream();
+        await MiniExcelLibs.MiniExcel.SaveAsAsync(ms, new[]
+        {
+            new Dictionary<string, object?> { ["料號"] = "P-3", ["數量"] = 9, ["到期日"] = new DateTime(2026, 7, 3), ["VIP"] = "是", ["等級"] = "乙級" },
+            new Dictionary<string, object?> { ["料號"] = "P-1", ["數量"] = 50, ["到期日"] = "2026-05-01", ["VIP"] = "否", ["等級"] = "甲級" },
+            new Dictionary<string, object?> { ["料號"] = null, ["數量"] = 1, ["到期日"] = null, ["VIP"] = null, ["等級"] = null },
+            new Dictionary<string, object?> { ["料號"] = "P-4", ["數量"] = "abc", ["到期日"] = null, ["VIP"] = null, ["等級"] = null },
+        });
+        ms.Position = 0;
+        async Task<JsonElement> Upload(int update)
+        {
+            var form = new MultipartFormDataContent { { new StreamContent(new MemoryStream(ms.ToArray())), "file", "a.xlsx" } };
+            return await J(await admin.PostAsync($"/dyn/data/{code}/importData?updateSupport={update}", form));
+        }
+        var res = await Upload(1);
+        var msg = res.GetProperty("msg").GetString()!;
+        Assert.Contains("新增 1 筆，更新 1 筆，失敗 2 筆", msg);
+        Assert.Contains("第 4 列：「料號」", msg);
+        Assert.Contains("第 5 列", msg);
+        var list = (await J(await admin.GetAsync($"/dyn/data/{code}/list?sku=P-"))).GetProperty("rows").EnumerateArray().ToList();
+        Assert.Equal(3, list.Count);
+        var p1 = list.Single(r => r.GetProperty("sku").GetString() == "P-1");
+        Assert.Equal(50, p1.GetProperty("qty").GetInt64()); Assert.False(p1.GetProperty("vip").GetBoolean());
+        var p3 = list.Single(r => r.GetProperty("sku").GetString() == "P-3");
+        Assert.Equal("2026-07-03", p3.GetProperty("due").GetString()); Assert.Equal("B", p3.GetProperty("grade").GetString()); Assert.True(p3.GetProperty("vip").GetBoolean());
+
+        // 不勾更新：已存在的料號被唯一檢查擋下並回報
+        var again = (await Upload(0)).GetProperty("msg").GetString()!;
+        Assert.Contains("相同的資料", again);
+
+        // 不是 Excel
+        var bad = await admin.PostAsync($"/dyn/data/{code}/importData", new MultipartFormDataContent { { new ByteArrayContent("hi"u8.ToArray()), "file", "a.xlsx" } });
+        Assert.Equal(500, (await J(bad)).GetProperty("code").GetInt32());
+    }
 }
