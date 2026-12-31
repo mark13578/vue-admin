@@ -91,8 +91,18 @@ public class SysDeptService
     public async Task<bool> CheckDeptExistUserAsync(long deptId)
         => await _db.SysUsers.AnyAsync(u => u.DeptId == deptId && u.DelFlag == MarkKeConstants.DelFlagExist);
 
+    /// <summary>指定了主管時：確認該使用者存在，並把顯示用的負責人文字同步成他的暱稱。</summary>
+    private async Task ApplyLeaderAsync(SysDept dept)
+    {
+        if (dept.LeaderUserId is not { } uid) return;
+        var user = await _db.SysUsers.AsNoTracking().FirstOrDefaultAsync(u => u.UserId == uid && u.DelFlag == MarkKeConstants.DelFlagExist)
+                   ?? throw new ServiceException("所選的部門主管不存在");
+        dept.Leader = user.NickName.Length > 20 ? user.NickName[..20] : user.NickName;
+    }
+
     public async Task<int> InsertDeptAsync(SysDept dept)
     {
+        await ApplyLeaderAsync(dept);
         var parent = await _db.SysDepts.AsNoTracking().FirstOrDefaultAsync(d => d.DeptId == dept.ParentId);
         if (parent is not null && parent.Status != MarkKeConstants.Normal)
             throw new ServiceException("部門停用，不允許新增");
@@ -108,6 +118,7 @@ public class SysDeptService
     {
         var existing = await _db.SysDepts.FirstOrDefaultAsync(d => d.DeptId == dept.DeptId);
         if (existing is null) return 0;
+        await ApplyLeaderAsync(dept);
 
         var newParent = await _db.SysDepts.AsNoTracking().FirstOrDefaultAsync(d => d.DeptId == dept.ParentId);
         existing.ParentId = dept.ParentId;
@@ -115,6 +126,7 @@ public class SysDeptService
         existing.DeptName = dept.DeptName;
         existing.OrderNum = dept.OrderNum;
         existing.Leader = dept.Leader;
+        existing.LeaderUserId = dept.LeaderUserId;
         existing.Phone = dept.Phone;
         existing.Email = dept.Email;
         existing.Status = dept.Status;

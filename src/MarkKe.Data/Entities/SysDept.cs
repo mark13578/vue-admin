@@ -31,6 +31,10 @@ public class SysDept : BaseEntity, ITenantEntity
     [MaxLength(20)]
     public string? Leader { get; set; }
 
+    /// <summary>部門主管（使用者編號）。簽核流程用它找「部門主管」與「往上第 N 級主管」；<see cref="Leader"/> 是顯示用文字，儲存時會跟著主管的暱稱更新。</summary>
+    [Column("leader_user_id")]
+    public long? LeaderUserId { get; set; }
+
     [Column("phone")]
     [MaxLength(11)]
     public string? Phone { get; set; }

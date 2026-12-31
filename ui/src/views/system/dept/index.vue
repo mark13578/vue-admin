@@ -116,8 +116,10 @@
                   </el-form-item>
                </el-col>
                <el-col :span="12">
-                  <el-form-item label="負責人" prop="leader">
-                     <el-input v-model="form.leader" placeholder="請輸入負責人" maxlength="20" />
+                  <el-form-item label="部門主管" prop="leaderUserId">
+                     <el-select v-model="form.leaderUserId" filterable remote clearable :remote-method="searchLeader" :loading="leaderLoading" placeholder="輸入帳號搜尋使用者" style="width: 100%">
+                        <el-option v-for="u in leaderOptions" :key="u.userId" :label="`${u.nickName}（${u.userName}）`" :value="u.userId" />
+                     </el-select>
                   </el-form-item>
                </el-col>
                <el-col :span="12">
@@ -154,6 +156,7 @@
 </template>
 
 <script setup name="Dept">
+import { listUser, getUser } from "@/api/system/user"
 import { listDept, getDept, delDept, addDept, updateDept, updateDeptSort, listDeptExcludeChild } from "@/api/system/dept"
 
 const { proxy } = getCurrentInstance()
@@ -202,6 +205,18 @@ function cancel() {
   reset()
 }
 
+/** 部門主管：依帳號搜尋使用者；編輯時先把目前的主管放進選項，才會顯示名字 */
+const leaderOptions = ref([])
+const leaderLoading = ref(false)
+function searchLeader(keyword) {
+  leaderLoading.value = true
+  listUser({ pageNum: 1, pageSize: 20, userName: keyword || undefined }).then(r => { leaderOptions.value = r.rows }).finally(() => leaderLoading.value = false)
+}
+function loadCurrentLeader(userId) {
+  leaderOptions.value = []
+  if (userId) getUser(userId).then(r => { if (r.data) leaderOptions.value = [r.data] })
+}
+
 /** 表單重置 */
 function reset() {
   form.value = {
@@ -209,7 +224,7 @@ function reset() {
     parentId: undefined,
     deptName: undefined,
     orderNum: 0,
-    leader: undefined,
+    leaderUserId: undefined,
     phone: undefined,
     email: undefined,
     status: "0"
@@ -258,6 +273,7 @@ function handleUpdate(row) {
   })
   getDept(row.deptId).then(response => {
     form.value = response.data
+    loadCurrentLeader(response.data.leaderUserId)
     open.value = true
     title.value = "修改部門"
   })

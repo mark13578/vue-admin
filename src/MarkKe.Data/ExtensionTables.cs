@@ -48,6 +48,8 @@ public static class ExtensionTables
         // 表在、欄位缺少：加欄位
         foreach (var create in createTables.Where(c => !missingTables.Contains(c.Name)))
         {
+            // 啟動時每次都會檢查：先用一次查詢確認整張表的欄位都在，通常就此結束；有缺才逐欄找出來
+            if (await ColumnsExistAsync(db, create.Name, create.Schema, create.Columns.Select(c => c.Name), ct)) continue;
             foreach (var col in create.Columns)
             {
                 if (await ColumnExistsAsync(db, create.Name, create.Schema, col.Name, ct)) continue;
@@ -87,10 +89,13 @@ public static class ExtensionTables
         }
     }
 
-    private static async Task<bool> ColumnExistsAsync(DbContext db, string table, string? schema, string column, CancellationToken ct)
+    private static Task<bool> ColumnExistsAsync(DbContext db, string table, string? schema, string column, CancellationToken ct)
+        => ColumnsExistAsync(db, table, schema, [column], ct);
+
+    private static async Task<bool> ColumnsExistAsync(DbContext db, string table, string? schema, IEnumerable<string> columns, CancellationToken ct)
     {
         var helper = db.GetService<ISqlGenerationHelper>();
-        var sql = $"SELECT {helper.DelimitIdentifier(column)} FROM {helper.DelimitIdentifier(table, schema)} WHERE 1 = 0";
+        var sql = $"SELECT {string.Join(", ", columns.Select(helper.DelimitIdentifier))} FROM {helper.DelimitIdentifier(table, schema)} WHERE 1 = 0";
         try
         {
 #pragma warning disable EF1002 // 識別字來自 EF 模型並已加引號，沒有使用者輸入

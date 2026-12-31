@@ -17,6 +17,7 @@ public static class DatabaseSeeder
         {
             await db.Database.EnsureCreatedAsync(ct);
             await TenantSchema.EnsureAsync(db, ct);   // 既有資料庫補上多租戶欄位與預設租戶
+            await ExtensionTables.SyncSchemaAsync(db, ct);   // 新版新增的資料表與欄位（只新增，不改既有的）
         }
 
         if (!autoSeed) return;
@@ -34,16 +35,16 @@ public static class DatabaseSeeder
         await InsertWithIdentityAsync(db, "sys_dept", async () =>
         {
             db.SysDepts.AddRange(
-                new SysDept { DeptId = 100, ParentId = 0, Ancestors = "0", DeptName = "小柯科技", OrderNum = 0, Leader = "小柯", Phone = "0912345678", Email = "ry@example.com", Status = "0", DelFlag = "0", CreateBy = "admin", CreateTime = now },
-                new SysDept { DeptId = 101, ParentId = 100, Ancestors = "0,100", DeptName = "台北總公司", OrderNum = 1, Leader = "小柯", Phone = "0912345678", Email = "ry@example.com", Status = "0", DelFlag = "0", CreateBy = "admin", CreateTime = now },
-                new SysDept { DeptId = 102, ParentId = 100, Ancestors = "0,100", DeptName = "高雄分公司", OrderNum = 2, Leader = "小柯", Phone = "0912345678", Email = "ry@example.com", Status = "0", DelFlag = "0", CreateBy = "admin", CreateTime = now },
-                new SysDept { DeptId = 103, ParentId = 101, Ancestors = "0,100,101", DeptName = "研發部", OrderNum = 1, Leader = "小柯", Phone = "0912345678", Email = "ry@example.com", Status = "0", DelFlag = "0", CreateBy = "admin", CreateTime = now },
-                new SysDept { DeptId = 104, ParentId = 101, Ancestors = "0,100,101", DeptName = "行銷部", OrderNum = 2, Leader = "小柯", Phone = "0912345678", Email = "ry@example.com", Status = "0", DelFlag = "0", CreateBy = "admin", CreateTime = now },
-                new SysDept { DeptId = 105, ParentId = 101, Ancestors = "0,100,101", DeptName = "品保部", OrderNum = 3, Leader = "小柯", Phone = "0912345678", Email = "ry@example.com", Status = "0", DelFlag = "0", CreateBy = "admin", CreateTime = now },
-                new SysDept { DeptId = 106, ParentId = 101, Ancestors = "0,100,101", DeptName = "財務部", OrderNum = 4, Leader = "小柯", Phone = "0912345678", Email = "ry@example.com", Status = "0", DelFlag = "0", CreateBy = "admin", CreateTime = now },
-                new SysDept { DeptId = 107, ParentId = 101, Ancestors = "0,100,101", DeptName = "維運部", OrderNum = 5, Leader = "小柯", Phone = "0912345678", Email = "ry@example.com", Status = "0", DelFlag = "0", CreateBy = "admin", CreateTime = now },
-                new SysDept { DeptId = 108, ParentId = 102, Ancestors = "0,100,102", DeptName = "行銷部", OrderNum = 1, Leader = "小柯", Phone = "0912345678", Email = "ry@example.com", Status = "0", DelFlag = "0", CreateBy = "admin", CreateTime = now },
-                new SysDept { DeptId = 109, ParentId = 102, Ancestors = "0,100,102", DeptName = "財務部", OrderNum = 2, Leader = "小柯", Phone = "0912345678", Email = "ry@example.com", Status = "0", DelFlag = "0", CreateBy = "admin", CreateTime = now }
+                new SysDept { DeptId = 100, ParentId = 0, Ancestors = "0", DeptName = "小柯科技", OrderNum = 0, Leader = "小柯", LeaderUserId = 1, Phone = "0912345678", Email = "ry@example.com", Status = "0", DelFlag = "0", CreateBy = "admin", CreateTime = now },
+                new SysDept { DeptId = 101, ParentId = 100, Ancestors = "0,100", DeptName = "台北總公司", OrderNum = 1, Leader = "小柯", LeaderUserId = 1, Phone = "0912345678", Email = "ry@example.com", Status = "0", DelFlag = "0", CreateBy = "admin", CreateTime = now },
+                new SysDept { DeptId = 102, ParentId = 100, Ancestors = "0,100", DeptName = "高雄分公司", OrderNum = 2, Leader = "小柯", LeaderUserId = 1, Phone = "0912345678", Email = "ry@example.com", Status = "0", DelFlag = "0", CreateBy = "admin", CreateTime = now },
+                new SysDept { DeptId = 103, ParentId = 101, Ancestors = "0,100,101", DeptName = "研發部", OrderNum = 1, Leader = "小柯", LeaderUserId = 1, Phone = "0912345678", Email = "ry@example.com", Status = "0", DelFlag = "0", CreateBy = "admin", CreateTime = now },
+                new SysDept { DeptId = 104, ParentId = 101, Ancestors = "0,100,101", DeptName = "行銷部", OrderNum = 2, Leader = "小柯", LeaderUserId = 1, Phone = "0912345678", Email = "ry@example.com", Status = "0", DelFlag = "0", CreateBy = "admin", CreateTime = now },
+                new SysDept { DeptId = 105, ParentId = 101, Ancestors = "0,100,101", DeptName = "品保部", OrderNum = 3, Leader = "小柯", LeaderUserId = 1, Phone = "0912345678", Email = "ry@example.com", Status = "0", DelFlag = "0", CreateBy = "admin", CreateTime = now },
+                new SysDept { DeptId = 106, ParentId = 101, Ancestors = "0,100,101", DeptName = "財務部", OrderNum = 4, Leader = "小柯", LeaderUserId = 1, Phone = "0912345678", Email = "ry@example.com", Status = "0", DelFlag = "0", CreateBy = "admin", CreateTime = now },
+                new SysDept { DeptId = 107, ParentId = 101, Ancestors = "0,100,101", DeptName = "維運部", OrderNum = 5, Leader = "小柯", LeaderUserId = 1, Phone = "0912345678", Email = "ry@example.com", Status = "0", DelFlag = "0", CreateBy = "admin", CreateTime = now },
+                new SysDept { DeptId = 108, ParentId = 102, Ancestors = "0,100,102", DeptName = "行銷部", OrderNum = 1, Leader = "小柯", LeaderUserId = 1, Phone = "0912345678", Email = "ry@example.com", Status = "0", DelFlag = "0", CreateBy = "admin", CreateTime = now },
+                new SysDept { DeptId = 109, ParentId = 102, Ancestors = "0,100,102", DeptName = "財務部", OrderNum = 2, Leader = "小柯", LeaderUserId = 1, Phone = "0912345678", Email = "ry@example.com", Status = "0", DelFlag = "0", CreateBy = "admin", CreateTime = now }
             );
             await db.SaveChangesAsync(ct);
         }, ct);
