@@ -1,0 +1,96 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using MarkKe.Common.Abstractions;
+using MarkKe.Data;
+using MarkKe.Framework.Extensions;
+using MarkKe.Notify;
+
+namespace MarkKe.Workflow;
+
+/// <summary>簽核引擎。以內建的擴充模組方式載入。</summary>
+public class WorkflowModule : IMarkKeExtension
+{
+    public string Name => "簽核引擎";
+    public string Version => "1.0.0";
+
+    public void ConfigureServices(IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddDbContext<WorkflowDbContext>(o => o.UseMarkKeDatabase(configuration));
+        services.AddScoped<ApproverResolver>();
+        services.AddScoped<WorkflowEngine>();
+        services.AddScoped<IWorkflowService>(sp => sp.GetRequiredService<WorkflowEngine>());
+        services.AddScoped<ITenantDataCleaner, WorkflowTenantCleaner>();
+        services.AddHostedService<OverdueService>();
+
+        // 可在「通知規則」選擇的事件；參數可用在範本（{{參數}}）與規則的「參數指定使用者」
+        const string common = "instanceId,title,definition,businessKey,initiatorId,initiator,link";
+        static string[] P(string extra) => (common + "," + extra).Split(',', StringSplitOptions.RemoveEmptyEntries);
+        services.AddNotifyEvent("wf.started", "簽核：起單", P(""));
+        services.AddNotifyEvent("wf.task", "簽核：新的待辦", P("taskId,node,assigneeId,assignee,dueTime,reason"));
+        services.AddNotifyEvent("wf.vote", "簽核：會簽表態", P("node,voterId,action,comment"));
+        services.AddNotifyEvent("wf.returned", "簽核：退回", P("node,comment,returnTo,operatorId"));
+        services.AddNotifyEvent("wf.transferred", "簽核：轉交", P("taskId,node,assigneeId,assignee,fromUserId,comment,dueTime"));
+        services.AddNotifyEvent("wf.addsign", "簽核：加簽", P("taskId,node,assigneeId,assignee,fromUserId,comment,dueTime"));
+        services.AddNotifyEvent("wf.overdue", "簽核：待辦逾時", P("taskId,node,assigneeId,assignee,dueTime"));
+        services.AddNotifyEvent("wf.paused", "簽核：流程暫停（找不到簽核人）", P("node,reason"));
+        services.AddNotifyEvent("wf.finished", "簽核：結案", P("result,resultText"));
+    }
+
+    public async Task InitializeAsync(IServiceProvider services, CancellationToken ct)
+        => await ExtensionTables.EnsureCreatedAsync(services.GetRequiredService<WorkflowDbContext>(), ct);
+}
+
+public class WorkflowTenantCleaner : ITenantDataCleaner
+{
+    private readonly WorkflowDbContext _db;
+    public WorkflowTenantCleaner(WorkflowDbContext db) => _db = db;
+
+    public async Task DeleteTenantDataAsync(long tenantId, CancellationToken ct = default)
+    {
+        await _db.Logs.IgnoreQueryFilters().Where(x => x.TenantId == tenantId).ExecuteDeleteAsync(ct);
+        await _db.Tasks.IgnoreQueryFilters().Where(x => x.TenantId == tenantId).ExecuteDeleteAsync(ct);
+        await _db.NodeInsts.IgnoreQueryFilters().Where(x => x.TenantId == tenantId).ExecuteDeleteAsync(ct);
+        await _db.Instances.IgnoreQueryFilters().Where(x => x.TenantId == tenantId).ExecuteDeleteAsync(ct);
+        await _db.Definitions.IgnoreQueryFilters().Where(x => x.TenantId == tenantId).ExecuteDeleteAsync(ct);
+    }
+}
+
+/// <summary>每 5 分鐘找出所有租戶逾時的待辦並發出通知。</summary>
+public sealed class OverdueService : BackgroundService
+{
+    private readonly IServiceProvider _sp;
+    private readonly ILogger<OverdueService> _log;
+    public OverdueService(IServiceProvider sp, ILogger<OverdueService> log) { _sp = sp; _log = log; }
+
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try { await RunOnceAsync(ct); }
+            catch (Exception ex) when (!ct.IsCancellationRequested) { _log.LogWarning(ex, "簽核逾時檢查失敗，下一輪再試"); }
+            try { await Task.Delay(TimeSpan.FromMinutes(5), ct); } catch (OperationCanceledException) { }
+        }
+    }
+
+    public async Task<int> RunOnceAsync(CancellationToken ct)
+    {
+        List<long> tenants;
+        using (var scope = _sp.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<WorkflowDbContext>();
+            var now = DateTime.UtcNow;
+            tenants = await db.Tasks.IgnoreQueryFilters().Where(t => t.Status == "pending" && !t.Reminded && t.DueTime != null && t.DueTime < now).Select(t => t.TenantId).Distinct().ToListAsync(ct);
+        }
+        var total = 0;
+        foreach (var tenantId in tenants)
+        {
+            using var scope = _sp.CreateScope();
+            if (scope.ServiceProvider.GetRequiredService<ITenantContext>() is TenantContext tc) tc.Use(tenantId);
+            total += await scope.ServiceProvider.GetRequiredService<IWorkflowService>().ProcessOverdueAsync(ct);
+        }
+        return total;
+    }
+}

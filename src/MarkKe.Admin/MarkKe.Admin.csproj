@@ -22,6 +22,7 @@
     <ProjectReference Include="..\MarkKe.System\MarkKe.System.csproj" />
     <ProjectReference Include="..\MarkKe.Quartz\MarkKe.Quartz.csproj" />
     <ProjectReference Include="..\MarkKe.Notify\MarkKe.Notify.csproj" />
+    <ProjectReference Include="..\MarkKe.Workflow\MarkKe.Workflow.csproj" />
     <ProjectReference Include="..\MarkKe.Generator\MarkKe.Generator.csproj" />
   </ItemGroup>
 

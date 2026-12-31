@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MarkKe.Common\MarkKe.Common.csproj" />
+    <ProjectReference Include="..\MarkKe.Data\MarkKe.Data.csproj" />
+    <ProjectReference Include="..\MarkKe.Framework\MarkKe.Framework.csproj" />
+    <ProjectReference Include="..\MarkKe.Notify\MarkKe.Notify.csproj" />
+  </ItemGroup>
+
+</Project>
