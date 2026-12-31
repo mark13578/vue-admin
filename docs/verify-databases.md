@@ -97,7 +97,7 @@ dotnet test MarkKe.slnx
 ## 驗證結果紀錄
 
 ### MariaDB（本機，2026-12）
-全部測試通過；程式碼產生器相關測試（約 19 項）在非 SQLite 上略過，原因是產生器目前只有 SQLite 能用 SQL 建表、讀取實際資料表結構（其他資料庫只能用已對應實體的資料表）。驗證中修掉的問題：
+全部測試通過。起初程式碼產生器相關測試（約 19 項）在非 SQLite 上略過，因為產生器只有 SQLite 能用 SQL 建表、讀取實際資料表結構；之後產生器補上 MySQL／SQL Server／PostgreSQL 讀 `information_schema` 與建表，MariaDB 上產生器 37 項測試全數通過（SQL Server、PostgreSQL 尚未實測）。驗證中修掉的問題：驗證中修掉的問題：
 
 - 流水號多人同時取號在 MySQL 發生死結：MySQL 改用單一 `INSERT … ON DUPLICATE KEY UPDATE` 取號。
 - 部落格文章剛發布一秒內看不到：LINQ 裡直接寫 `DateTime.UtcNow` 會被翻成 `UTC_TIMESTAMP()`（只到秒）。寫查詢時請先把時間存成變數再比較。

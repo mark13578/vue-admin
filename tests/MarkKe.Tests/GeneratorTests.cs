@@ -33,6 +33,15 @@ public class GeneratorTests : IClassFixture<ApiFactory>
         _ => "CREATE TABLE demo_book (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, author TEXT, price DECIMAL(10,2), status CHAR(1), publish_date DATE, stock INT, remark TEXT)"
     };
 
+    /// <summary>測試用的建表語句以 SQLite 寫成，這裡轉成目前測試資料庫的語法（主鍵／外鍵一律 64 位元整數）。</summary>
+    private static string Sql(string sqlite) => (Environment.GetEnvironmentVariable("MARKKE_TEST_PROVIDER") ?? "sqlite").ToLowerInvariant() switch
+    {
+        "mysql" => sqlite.Replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGINT AUTO_INCREMENT PRIMARY KEY").Replace("parent_id INTEGER", "parent_id BIGINT").Replace("order_id INTEGER", "order_id BIGINT").Replace("name TEXT", "name VARCHAR(100)").Replace("title TEXT", "title VARCHAR(200)"),
+        "sqlserver" => sqlite.Replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGINT IDENTITY(1,1) PRIMARY KEY").Replace("parent_id INTEGER", "parent_id BIGINT").Replace("order_id INTEGER", "order_id BIGINT").Replace("name TEXT", "name NVARCHAR(100)").Replace("title TEXT", "title NVARCHAR(200)"),
+        "postgresql" => sqlite.Replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY").Replace("parent_id INTEGER", "parent_id BIGINT").Replace("order_id INTEGER", "order_id BIGINT"),
+        _ => sqlite
+    };
+
     /// <summary>每個測試用不同資料表名，避免互相影響（同一個 fixture 共用資料庫）。</summary>
     private async Task<(HttpClient c, long tableId, string name)> ImportBookAsync(string name)
     {
@@ -43,7 +52,7 @@ public class GeneratorTests : IClassFixture<ApiFactory>
         return (c, row.GetProperty("tableId").GetInt64(), name);
     }
 
-    [SqliteOnlyFact]
+    [Fact]
     public async Task CreateTable_imports_columns_with_sensible_defaults()
     {
         var (c, id, _) = await ImportBookAsync("demo_a_book");
@@ -73,7 +82,7 @@ public class GeneratorTests : IClassFixture<ApiFactory>
         Assert.Contains("sys_user", names);
     }
 
-    [SqliteOnlyTheory]
+    [Theory]
     [InlineData("CREATE TABLE a1 (id INTEGER); DROP TABLE sys_user")]   // 多語句
     [InlineData("CREATE TABLE sys_evil (id INTEGER)")]                  // 保留前綴
     [InlineData("CREATE TABLE gen_evil (id INTEGER)")]
@@ -89,7 +98,7 @@ public class GeneratorTests : IClassFixture<ApiFactory>
         Assert.Equal(2, (await J(await c.GetAsync("/system/user/list"))).GetProperty("total").GetInt32()); // 資料仍在
     }
 
-    [SqliteOnlyFact]
+    [Fact]
     public async Task Preview_returns_all_six_files_and_frontend_tab_labels_are_derivable()
     {
         var (c, id, _) = await ImportBookAsync("demo_b_book");
@@ -109,7 +118,7 @@ public class GeneratorTests : IClassFixture<ApiFactory>
         Assert.Contains("[RequirePermission(\"system:book:list\")]", ctrl);
     }
 
-    [SqliteOnlyFact]
+    [Fact]
     public async Task Generated_output_has_clean_whitespace()
     {
         var (c, id, _) = await ImportBookAsync("demo_w_book");
@@ -128,7 +137,7 @@ public class GeneratorTests : IClassFixture<ApiFactory>
         Assert.All(lines.Take(3), n => Assert.Equal(lines[0], n));
     }
 
-    [SqliteOnlyFact]
+    [Fact]
     public async Task Generated_csharp_compiles_against_the_solution()
     {
         var (c, id, _) = await ImportBookAsync("demo_c_book");
@@ -163,7 +172,7 @@ public class GeneratorTests : IClassFixture<ApiFactory>
         Assert.True(errors.Count == 0, "產生的程式碼無法編譯：\n" + string.Join("\n", errors));
     }
 
-    [SqliteOnlyFact]
+    [Fact]
     public async Task Update_persists_column_settings_and_changes_output()
     {
         var (c, id, _) = await ImportBookAsync("demo_d_book");
@@ -189,7 +198,7 @@ public class GeneratorTests : IClassFixture<ApiFactory>
         Assert.Contains("'書籍管理', 3, 1, 'book'", prev.GetProperty("vm/sql/sql.vm").GetString());   // parent_menu_id 來自 options
     }
 
-    [SqliteOnlyTheory]
+    [Theory]
     [InlineData("className", "bad name")]
     [InlineData("className", "lower")]
     [InlineData("packageName", "Evil;System")]
@@ -208,7 +217,7 @@ public class GeneratorTests : IClassFixture<ApiFactory>
         Assert.NotEqual(value, after.GetProperty(field).GetString());
     }
 
-    [SqliteOnlyFact]
+    [Fact]
     public async Task GenCode_writes_only_under_output_root()
     {
         var (c, id, name) = await ImportBookAsync("demo_e_book");
@@ -232,7 +241,7 @@ public class GeneratorTests : IClassFixture<ApiFactory>
         Assert.True(File.Exists(Path.Combine(dir, "ui", "src", "views", "system", "book", "index.vue")));
     }
 
-    [SqliteOnlyFact]
+    [Fact]
     public async Task Zip_download_contains_all_files()
     {
         var (c, _, name) = await ImportBookAsync("demo_f_book");
@@ -245,7 +254,7 @@ public class GeneratorTests : IClassFixture<ApiFactory>
         Assert.Equal(6, entries.Count);
     }
 
-    [SqliteOnlyFact]
+    [Fact]
     public async Task SynchDb_adds_new_columns_and_keeps_user_settings()
     {
         var (c, id, name) = await ImportBookAsync("demo_g_book");
@@ -272,7 +281,7 @@ public class GeneratorTests : IClassFixture<ApiFactory>
         Assert.Equal("作者姓名", rows.Single(r => r.GetProperty("columnName").GetString() == "author").GetProperty("columnComment").GetString());
     }
 
-    [SqliteOnlyFact]
+    [Fact]
     public async Task Sub_template_without_sub_table_is_saved_but_generation_is_rejected()
     {
         var (c, id, _) = await ImportBookAsync("demo_h_book");
@@ -287,8 +296,8 @@ public class GeneratorTests : IClassFixture<ApiFactory>
     }
 
     // ------------------------------------------------------------------ 樹表
-    private const string CatSql =
-        "CREATE TABLE demo_cat (id INTEGER PRIMARY KEY AUTOINCREMENT, parent_id INTEGER, name TEXT NOT NULL, sort INT, status CHAR(1))";
+    private static readonly string CatSql = Sql(
+        "CREATE TABLE demo_cat (id INTEGER PRIMARY KEY AUTOINCREMENT, parent_id INTEGER, name TEXT NOT NULL, sort INT, status CHAR(1))");
 
     /// <summary>匯入類目表並設成樹表；configure 可改寫設定（預設：id / parent_id / name）。</summary>
     private async Task<(HttpClient c, long id)> ImportTreeAsync(string name, Action<Dictionary<string, object?>>? configure = null)
@@ -307,7 +316,7 @@ public class GeneratorTests : IClassFixture<ApiFactory>
         return (c, id);
     }
 
-    [SqliteOnlyFact]
+    [Fact]
     public async Task Tree_preview_generates_tree_specific_code_that_compiles()
     {
         var (c, id) = await ImportTreeAsync("demo_t_cat");
@@ -352,7 +361,7 @@ public class GeneratorTests : IClassFixture<ApiFactory>
         Assert.True(errors.Count == 0, "產生的樹表程式碼無法編譯：\n" + string.Join("\n", errors));
     }
 
-    [SqliteOnlyFact]
+    [Fact]
     public async Task Tree_parent_column_is_forced_editable_and_name_column_forced_into_list()
     {
         // 匯入時 parent_id 的「新增／修改」預設為 1，這裡手動關掉，產生器仍須讓它可編輯
@@ -370,7 +379,7 @@ public class GeneratorTests : IClassFixture<ApiFactory>
         Assert.Contains("prop=\"name\"", data.GetProperty("vm/vue/index.vue.vm").GetString());
     }
 
-    [SqliteOnlyTheory]
+    [Theory]
     [InlineData("none", "樹表必須設定")]
     [InlineData("code_not_pk", "必須是主鍵")]
     [InlineData("parent_is_pk", "不可與主鍵相同")]
@@ -400,11 +409,11 @@ public class GeneratorTests : IClassFixture<ApiFactory>
     {
         var main = $"demo_{key}_ord"; var sub = $"demo_{key}_item";
         var c = await _factory.CreateAdminClientAsync();
-        Assert.Equal(200, Code(await J(await c.PostAsync("/tool/gen/createTable?sql=" + Uri.EscapeDataString(
-            $"CREATE TABLE {main} (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, status CHAR(1))"), null))));
+        Assert.Equal(200, Code(await J(await c.PostAsync("/tool/gen/createTable?sql=" + Uri.EscapeDataString(Sql(
+            $"CREATE TABLE {main} (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, status CHAR(1))")), null))));
         if (importSub)
-            Assert.Equal(200, Code(await J(await c.PostAsync("/tool/gen/createTable?sql=" + Uri.EscapeDataString(
-                $"CREATE TABLE {sub} (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, name TEXT NOT NULL, qty INT, shipped_on DATE)"), null))));
+            Assert.Equal(200, Code(await J(await c.PostAsync("/tool/gen/createTable?sql=" + Uri.EscapeDataString(Sql(
+                $"CREATE TABLE {sub} (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, name TEXT NOT NULL, qty INT, shipped_on DATE)")), null))));
         var id = (await J(await c.GetAsync($"/tool/gen/list?tableName={main}"))).GetProperty("rows")[0].GetProperty("tableId").GetInt64();
         var info = await Data(c, $"/tool/gen/{id}");
         var table = JsonSerializer.Deserialize<Dictionary<string, object?>>(info.GetProperty("info").GetRawText())!;
@@ -415,7 +424,7 @@ public class GeneratorTests : IClassFixture<ApiFactory>
         return (c, id, main, sub);
     }
 
-    [SqliteOnlyFact]
+    [Fact]
     public async Task Sub_info_includes_columns_of_all_tables_for_the_fk_dropdown()
     {
         var (c, id, _, sub) = await ImportMasterDetailAsync("i");
@@ -425,7 +434,7 @@ public class GeneratorTests : IClassFixture<ApiFactory>
         Assert.Contains("order_id", names);
     }
 
-    [SqliteOnlyFact]
+    [Fact]
     public async Task Sub_preview_generates_seven_files_and_code_that_compiles()
     {
         var (c, id, _, _) = await ImportMasterDetailAsync("p");
@@ -477,7 +486,7 @@ public class GeneratorTests : IClassFixture<ApiFactory>
         Assert.True(errors.Count == 0, "產生的主子表程式碼無法編譯：\n" + string.Join("\n", errors));
     }
 
-    [SqliteOnlyFact]
+    [Fact]
     public async Task Sub_zip_contains_both_entities()
     {
         var (c, _, main, _) = await ImportMasterDetailAsync("z");
@@ -489,7 +498,7 @@ public class GeneratorTests : IClassFixture<ApiFactory>
         Assert.Contains("MarkKe.Data/Entities/DemoZItem.cs", names);
     }
 
-    [SqliteOnlyTheory]
+    [Theory]
     [InlineData("noparam", "必須設定")]
     [InlineData("notimported", "尚未匯入")]
     [InlineData("self", "不可與主表相同")]

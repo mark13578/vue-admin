@@ -111,14 +111,3 @@ public sealed class TestDatabase : IDisposable
         }
     }
 }
-
-/// <summary>只在 SQLite 上執行：程式碼產生器目前只有 SQLite 能用 SQL 建表、讀取實際結構；其他資料庫會顯示為「略過」。</summary>
-public sealed class SqliteOnlyFactAttribute : FactAttribute
-{
-    public SqliteOnlyFactAttribute() { if (!TestDatabase.IsSqlite) Skip = "程式碼產生器目前只支援 SQLite 的實際資料表（見 docs/verify-databases.md）"; }
-}
-
-public sealed class SqliteOnlyTheoryAttribute : TheoryAttribute
-{
-    public SqliteOnlyTheoryAttribute() { if (!TestDatabase.IsSqlite) Skip = "程式碼產生器目前只支援 SQLite 的實際資料表（見 docs/verify-databases.md）"; }
-}

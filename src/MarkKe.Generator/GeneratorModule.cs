@@ -117,10 +117,10 @@ public class GenTableService
         }
     }
 
-    /// <summary>以 CREATE TABLE 語句建立資料表並匯入。僅限 SQLite，且僅超級管理員可用（由控制器把關）。</summary>
+    /// <summary>以 CREATE TABLE 語句建立資料表並匯入（語法依目前使用的資料庫）。僅超級管理員可用（由控制器把關）。</summary>
     public async Task<string> CreateTableAsync(string sql, string operatorName)
     {
-        if (!_schema.IsSqlite) throw new ServiceException("目前僅 SQLite 支援以 SQL 建立資料表");
+        if (!_schema.CanReadSchema) throw new ServiceException("目前使用的資料庫不支援以 SQL 建立資料表");
         sql = (sql ?? string.Empty).Trim();
         if (sql.EndsWith(';')) sql = sql[..^1].TrimEnd();
         if (sql.Contains(';') || sql.Contains("--") || sql.Contains("/*"))
