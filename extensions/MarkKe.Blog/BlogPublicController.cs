@@ -56,7 +56,8 @@ public class BlogPublicController : ControllerBase
     private string Base => "/blog/" + Tenant.TenantCode;
     private IActionResult Html(string html) => new ContentResult { Content = html, ContentType = "text/html; charset=utf-8", StatusCode = 200 };
 
-    private IQueryable<BlogArticle> Published() => _db.Articles.AsNoTracking().Where(a => a.Status == "1" && a.PublishTime <= DateTime.UtcNow);
+    // 時間先在程式裡取好再當參數傳入：直接寫 DateTime.UtcNow，MySQL 會翻成 UTC_TIMESTAMP()（只到秒），剛發布的文章會有一秒內看不到
+    private IQueryable<BlogArticle> Published() { var now = DateTime.UtcNow; return _db.Articles.AsNoTracking().Where(a => a.Status == "1" && a.PublishTime <= now); }
 
     /// <summary>/blog 沒有租戶代碼時導向預設租戶（此路由不經過租戶篩選，所以另外寫）。</summary>
     [HttpGet("")]

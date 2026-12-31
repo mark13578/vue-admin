@@ -166,8 +166,14 @@ public class DynamicStore
         const string T = "dyn_serial";
         var d = Dialect;
         var key = new object?[] { tenantId, formCode, field, scopeKey };
-        await ExecAsync(d.InsertIfMissing(T, ["tenant_id", "form_code", "field", "scope_key", "seq_no"], ["@p0", "@p1", "@p2", "@p3", "@p4"], ["tenant_id", "form_code", "field", "scope_key"], ["@p0", "@p1", "@p2", "@p3"]), [.. key, 0L], ct);
         var where = $"{d.Q("tenant_id")} = @p0 AND {d.Q("form_code")} = @p1 AND {d.Q("field")} = @p2 AND {d.Q("scope_key")} = @p3";
+        if (d.Provider == SqlDialect.Kind.MySql)
+        {
+            // MySQL：單一語句直接取得列鎖。先 INSERT IGNORE 再 UPDATE 會讓多人同時取號時互相等待，InnoDB 判定死結（實測）
+            await ExecAsync($"INSERT INTO {d.Q(T)} ({d.Q("tenant_id")}, {d.Q("form_code")}, {d.Q("field")}, {d.Q("scope_key")}, {d.Q("seq_no")}) VALUES (@p0, @p1, @p2, @p3, 1) ON DUPLICATE KEY UPDATE {d.Q("seq_no")} = {d.Q("seq_no")} + 1", key, ct);
+            return Convert.ToInt64(await ScalarAsync($"SELECT {d.Q("seq_no")} FROM {d.Q(T)} WHERE {where}", key, ct) ?? 0L, CultureInfo.InvariantCulture);
+        }
+        await ExecAsync(d.InsertIfMissing(T, ["tenant_id", "form_code", "field", "scope_key", "seq_no"], ["@p0", "@p1", "@p2", "@p3", "@p4"], ["tenant_id", "form_code", "field", "scope_key"], ["@p0", "@p1", "@p2", "@p3"]), [.. key, 0L], ct);
         await ExecAsync($"UPDATE {d.Q(T)} SET {d.Q("seq_no")} = {d.Q("seq_no")} + 1 WHERE {where}", key, ct);
         return Convert.ToInt64(await ScalarAsync($"SELECT {d.Q("seq_no")} FROM {d.Q(T)} WHERE {where}", key, ct) ?? 0L, CultureInfo.InvariantCulture);
     }

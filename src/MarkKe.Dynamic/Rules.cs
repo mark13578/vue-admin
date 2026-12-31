@@ -34,7 +34,10 @@ public static class RuleRunner
 
     private static readonly Regex Tpl = new(@"\{\{\s*(\w+)\s*\}\}", RegexOptions.Compiled);
     public static string Render(string? template, Dictionary<string, object?> row)
-        => Tpl.Replace(template ?? "", m => row.TryGetValue(m.Groups[1].Value, out var v) ? Convert.ToString(v, CultureInfo.InvariantCulture) ?? "" : "");
+        => Tpl.Replace(template ?? "", m => row.TryGetValue(m.Groups[1].Value, out var v) ? Text(v) : "");
+
+    /// <summary>MySQL 的 DECIMAL 讀回來帶固定小數位（20000.00），SQLite 不會；統一去掉多餘的 0，訊息才一致。</summary>
+    private static string Text(object? v) => v switch { null => "", decimal d => (d / 1.0000000000000000000000000000m).ToString(CultureInfo.InvariantCulture), _ => Convert.ToString(v, CultureInfo.InvariantCulture) ?? "" };
 
     /// <summary>執行某時機的規則。<paramref name="row"/> 會被 setField 直接改動；回傳要額外寫回資料庫的欄位（afterSave／afterApproved 等儲存後時機用）。</summary>
     public static async Task<Dictionary<string, object?>> RunAsync(FormDef def, string on, Dictionary<string, object?> row, IServiceProvider sp, string? link, CancellationToken ct)
