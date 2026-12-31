@@ -15,6 +15,7 @@ public class WorkflowDbContext : DbContext
     public DbSet<WfNodeInst> NodeInsts => Set<WfNodeInst>();
     public DbSet<WfTask> Tasks => Set<WfTask>();
     public DbSet<WfLog> Logs => Set<WfLog>();
+    public DbSet<WfDelegation> Delegations => Set<WfDelegation>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -23,6 +24,8 @@ public class WorkflowDbContext : DbContext
         b.Entity<WfNodeInst>().HasQueryFilter(x => x.TenantId == CurrentTenantId);
         b.Entity<WfTask>().HasQueryFilter(x => x.TenantId == CurrentTenantId);
         b.Entity<WfLog>().HasQueryFilter(x => x.TenantId == CurrentTenantId);
+        b.Entity<WfDelegation>().HasQueryFilter(x => x.TenantId == CurrentTenantId);
+        b.Entity<WfDelegation>().HasIndex(x => new { x.TenantId, x.UserId });
         b.Entity<WfDefinition>().HasIndex(x => new { x.TenantId, x.Code, x.Version }).IsUnique();
         b.Entity<WfInstance>().HasIndex(x => new { x.TenantId, x.InitiatorId });
         b.Entity<WfInstance>().HasIndex(x => new { x.TenantId, x.BusinessKey });

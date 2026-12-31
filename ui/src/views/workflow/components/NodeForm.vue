@@ -22,6 +22,13 @@
         <el-input-number v-model="node.timeoutHours" :min="0" :max="8760" controls-position="right" /> 小時
         <div class="hint">0 = 不提醒。逾時會發出「簽核：待辦逾時」通知事件。</div>
       </el-form-item>
+      <el-form-item v-if="node.timeoutHours > 0" label="逾時自動處理">
+        <el-select v-model="node.timeoutAction" style="width: 100%">
+          <el-option label="只通知（預設）" value="notify" /><el-option label="自動同意" value="approve" /><el-option label="自動退回起單人" value="returnInitiator" />
+          <el-option label="自動否決" value="reject" /><el-option label="轉給上級主管" value="escalate" />
+        </el-select>
+        <div class="hint">逾時通知之後再執行。自動同意不會檢查欄位必填；轉給上級主管 = 簽核人所屬部門往上第一位可用的主管（簽核人本人不算）。</div>
+      </el-form-item>
       <el-form-item label="表單欄位權限"><FieldPerms :node="node" /></el-form-item>
     </template>
     <div v-else-if="node.type === 'exclusive'" class="hint">條件分支：到連線上設定條件，由上而下第一條符合的往下走；沒有符合時走標為「其他情況」的那條。</div>

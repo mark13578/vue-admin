@@ -73,6 +73,8 @@ public interface IWorkflowService
     Task ResumeAsync(long instanceId, long adminUserId, IReadOnlyList<long>? assignTo, CancellationToken ct = default);
     /// <summary>找出逾時未處理的待辦並發出逾時通知（每個待辦只通知一次）；回傳筆數。</summary>
     Task<int> ProcessOverdueAsync(CancellationToken ct = default);
+    /// <summary>組織異動／離職：把某人所有待辦（含等待中）改交給另一人；回傳 (已轉、略過) 筆數。略過 = 對方在同一關已有待辦。</summary>
+    Task<(int Moved, int Skipped)> ReassignAsync(long fromUserId, long toUserId, long operatorId, string? comment, CancellationToken ct = default);
 }
 
 public class WorkflowEngine : IWorkflowService
@@ -115,10 +117,13 @@ public class WorkflowEngine : IWorkflowService
     }
 
     // ================================================================ 處理待辦
-    public async Task ActAsync(long taskId, long userId, TaskActionRequest req, CancellationToken ct = default)
+    public Task ActAsync(long taskId, long userId, TaskActionRequest req, CancellationToken ct = default) => ActCoreAsync(taskId, userId, req, false, ct);
+
+    /// <param name="system">系統代為處理（逾時自動處理）：不檢查是否本人，也不跑欄位必填等檢查。</param>
+    private async Task ActCoreAsync(long taskId, long userId, TaskActionRequest req, bool system, CancellationToken ct)
     {
         var task = await _db.Tasks.FirstOrDefaultAsync(t => t.TaskId == taskId, ct) ?? throw new ServiceException("待辦不存在");
-        if (task.AssigneeId != userId) throw new ServiceException("這不是你的待辦");
+        if (!system && task.AssigneeId != userId) throw new ServiceException("這不是你的待辦");
         if (task.Status != "pending") throw new ServiceException("這筆待辦已處理或尚未輪到你");
         var inst = await _db.Instances.FirstAsync(i => i.InstanceId == task.InstanceId, ct);
         var comment = req.Comment?.Trim();
@@ -134,7 +139,7 @@ public class WorkflowEngine : IWorkflowService
         var graph = WfGraph.Parse((await _db.Definitions.AsNoTracking().FirstAsync(d => d.DefinitionId == inst.DefinitionId, ct)).GraphJson);
         var ni = await _db.NodeInsts.FirstAsync(n => n.NodeInstId == task.NodeInstId, ct);
         var isAddSign = task.Kind == WfTaskKind.AddSign;
-        foreach (var g in _sp.GetServices<IWorkflowActionGuard>()) await g.BeforeActAsync(inst, task, graph.Node(task.NodeId), req, ct);
+        if (!system) foreach (var g in _sp.GetServices<IWorkflowActionGuard>()) await g.BeforeActAsync(inst, task, graph.Node(task.NodeId), req, ct);
 
         switch (req.Action)
         {
@@ -258,10 +263,28 @@ public class WorkflowEngine : IWorkflowService
     private async Task CreateTasksAsync(WfInstance inst, WfNodeInst ni, WfNode node, IEnumerable<long> users, CancellationToken ct)
     {
         var due = node.TimeoutHours > 0 ? DateTime.UtcNow.AddHours(node.TimeoutHours) : (DateTime?)null;
-        var tasks = users.Distinct().Select(u => new WfTask { InstanceId = inst.InstanceId, NodeInstId = ni.NodeInstId, NodeId = node.Id, NodeName = node.Name, AssigneeId = u, DueTime = due }).ToList();
+        var list = users.Distinct().ToList();
+        var tasks = new List<WfTask>();
+        foreach (var u in list)
+        {
+            var delegateId = await FindDelegateAsync(u, inst.DefinitionCode, list, ct);
+            tasks.Add(new WfTask { InstanceId = inst.InstanceId, NodeInstId = ni.NodeInstId, NodeId = node.Id, NodeName = node.Name, AssigneeId = delegateId ?? u, OriginalAssigneeId = delegateId is null ? null : u, DueTime = due });
+        }
         _db.Tasks.AddRange(tasks);
         await _db.SaveChangesAsync(ct);
+        foreach (var t in tasks.Where(t => t.OriginalAssigneeId is not null)) await LogAsync(inst, t, ni, t.OriginalAssigneeId, "delegate", $"代理人 {t.AssigneeId} 代為簽核", ct);
         foreach (var t in tasks) await PublishAsync("wf.task", inst, t, ct: ct);
+    }
+
+    /// <summary>委託人目前有效的代理人；代理人本身停用、已是這一關的簽核人（避免同一人兩張待辦）、或就是委託人時不代理。</summary>
+    private async Task<long?> FindDelegateAsync(long userId, string definitionCode, List<long> sameNodeUsers, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        var d = await _db.Delegations.AsNoTracking().Where(x => x.UserId == userId && x.Enabled && x.StartTime <= now && x.EndTime >= now && (x.DefinitionCode == null || x.DefinitionCode == "" || x.DefinitionCode == definitionCode))
+            .OrderByDescending(x => x.DefinitionCode != null && x.DefinitionCode != "").ThenByDescending(x => x.DelegationId).FirstOrDefaultAsync(ct);
+        if (d is null || d.DelegateId == userId || sameNodeUsers.Contains(d.DelegateId)) return null;
+        var ok = await _core.SysUsers.AsNoTracking().AnyAsync(u => u.UserId == d.DelegateId && u.Status == MarkKeConstants.Normal && u.DelFlag == MarkKeConstants.DelFlagExist, ct);
+        return ok ? d.DelegateId : null;
     }
 
     /// <summary>簽核節點的某個待辦處理完後：看整個節點是否已達成（會簽全部同意、或簽任一人、比例達標）。</summary>
@@ -451,15 +474,88 @@ public class WorkflowEngine : IWorkflowService
     public async Task<int> ProcessOverdueAsync(CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
-        var due = await _db.Tasks.Where(t => t.Status == "pending" && !t.Reminded && t.DueTime != null && t.DueTime < now).Take(200).ToListAsync(ct);
-        foreach (var t in due)
+        var dueIds = await _db.Tasks.AsNoTracking().Where(t => t.Status == "pending" && !t.Reminded && t.DueTime != null && t.DueTime < now).OrderBy(t => t.TaskId).Select(t => t.TaskId).Take(200).ToListAsync(ct);
+        var due = dueIds;
+        foreach (var taskId in dueIds)
         {
+            var t = await _db.Tasks.FirstOrDefaultAsync(x => x.TaskId == taskId && x.Status == "pending" && !x.Reminded, ct);
+            if (t is null) continue;
             t.Reminded = true;
             var inst = await _db.Instances.AsNoTracking().FirstAsync(i => i.InstanceId == t.InstanceId, ct);
             await _db.SaveChangesAsync(ct);
             await PublishAsync("wf.overdue", inst, t, ct: ct);
+            if (t.Kind != WfTaskKind.Resubmit && inst.Status == WfInstanceStatus.Running) await AutoHandleAsync(inst, t, ct);
         }
         return due.Count;
+    }
+
+    /// <summary>逾時自動處理：依節點設定同意、退回起單人、否決，或轉給上級主管。失敗只記錄，單據維持原狀（已通知）。</summary>
+    private async Task AutoHandleAsync(WfInstance inst, WfTask t, CancellationToken ct)
+    {
+        try
+        {
+            var def = await _db.Definitions.AsNoTracking().FirstAsync(d => d.DefinitionId == inst.DefinitionId, ct);
+            var node = WfGraph.Parse(def.GraphJson).Node(t.NodeId);
+            var action = node?.TimeoutAction ?? "notify";
+            if (action == "notify") return;
+            const string why = "（逾時自動處理）";
+            TaskActionRequest req;
+            switch (action)
+            {
+                case "approve": req = new() { Action = WfActions.Approve, Comment = "逾時自動同意" + why }; break;
+                case "returnInitiator" when t.Kind == WfTaskKind.Normal: req = new() { Action = WfActions.ReturnInitiator, Comment = "逾時自動退回" + why }; break;
+                case "reject" when t.Kind == WfTaskKind.Normal: req = new() { Action = WfActions.Reject, Comment = "逾時自動否決" + why }; break;
+                case "escalate":
+                    var boss = await FindEscalationAsync(t.AssigneeId, ct);
+                    if (boss is null) { await LogAsync(inst, t, null, null, "autoSkip", "逾時要轉給上級主管，但找不到可用的主管，維持原狀", ct); return; }
+                    req = new() { Action = WfActions.Transfer, ToUserId = boss, Comment = "逾時自動轉交上級主管" + why }; break;
+                default: return;
+            }
+            await ActCoreAsync(t.TaskId, t.AssigneeId, req, true, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.LogWarning(ex, "逾時自動處理失敗（待辦 {Task}）", t.TaskId);
+            _db.ChangeTracker.Clear();
+        }
+    }
+
+    /// <summary>簽核人的上級主管：所屬部門的主管（本人不是主管時），否則往上層部門找；找不到回傳空。</summary>
+    private async Task<long?> FindEscalationAsync(long userId, CancellationToken ct)
+    {
+        var deptId = await _core.SysUsers.AsNoTracking().Where(u => u.UserId == userId).Select(u => u.DeptId).FirstOrDefaultAsync(ct);
+        if (deptId is not { } did) return null;
+        var dept = await _core.SysDepts.AsNoTracking().FirstOrDefaultAsync(d => d.DeptId == did, ct);
+        if (dept is null) return null;
+        var chain = new List<long> { dept.DeptId };
+        chain.AddRange(dept.Ancestors.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(long.Parse).Where(i => i != 0).Reverse());
+        var depts = await _core.SysDepts.AsNoTracking().Where(d => chain.Contains(d.DeptId)).ToDictionaryAsync(d => d.DeptId, ct);
+        foreach (var id in chain)
+        {
+            if (!depts.TryGetValue(id, out var d) || d.LeaderUserId is not { } leader || leader == userId) continue;
+            if (await _core.SysUsers.AsNoTracking().AnyAsync(u => u.UserId == leader && u.Status == MarkKeConstants.Normal && u.DelFlag == MarkKeConstants.DelFlagExist, ct)) return leader;
+        }
+        return null;
+    }
+
+    // ================================================================ 組織異動：重新指派待辦
+    public async Task<(int Moved, int Skipped)> ReassignAsync(long fromUserId, long toUserId, long operatorId, string? comment, CancellationToken ct = default)
+    {
+        if (fromUserId == toUserId) throw new ServiceException("來源與對象不能是同一人");
+        if (!await _core.SysUsers.AnyAsync(u => u.UserId == toUserId && u.Status == MarkKeConstants.Normal && u.DelFlag == MarkKeConstants.DelFlagExist, ct)) throw new ServiceException("接手的人不存在或已停用");
+        var tasks = await _db.Tasks.Where(t => t.AssigneeId == fromUserId && (t.Status == "pending" || t.Status == "waiting")).ToListAsync(ct);
+        int moved = 0, skipped = 0;
+        foreach (var t in tasks)
+        {
+            if (await _db.Tasks.AnyAsync(x => x.NodeInstId == t.NodeInstId && x.AssigneeId == toUserId && x.Status != "transferred" && x.Status != "cancelled", ct)) { skipped++; continue; }
+            var inst = await _db.Instances.AsNoTracking().FirstAsync(i => i.InstanceId == t.InstanceId, ct);
+            t.AssigneeId = toUserId; t.OriginalAssigneeId = null; t.Reminded = false;
+            await LogAsync(inst, t, null, operatorId, "reassign", $"組織異動：待辦由 {fromUserId} 改交 {toUserId}" + (string.IsNullOrWhiteSpace(comment) ? "" : "：" + comment), ct);
+            if (t.Status == "pending") await PublishAsync("wf.task", inst, t, ct: ct);
+            moved++;
+        }
+        await _db.SaveChangesAsync(ct);
+        return (moved, skipped);
     }
 
     // ================================================================ 工具

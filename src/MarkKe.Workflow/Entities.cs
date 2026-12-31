@@ -109,6 +109,8 @@ public class WfTask : WfEntity
     [Column("comment"), MaxLength(500)] public string? Comment { get; set; }
     [Column("due_time")] public DateTime? DueTime { get; set; }
     [Column("reminded")] public bool Reminded { get; set; }
+    /// <summary>代理人代簽時，原本的簽核人（待辦屬於代理人，簽核紀錄標示「代 某某」）。</summary>
+    [Column("original_assignee_id")] public long? OriginalAssigneeId { get; set; }
     [Column("finish_time")] public DateTime? FinishTime { get; set; }
 }
 
@@ -124,4 +126,20 @@ public class WfLog : WfEntity
     [Column("user_id")] public long? UserId { get; set; }
     [Column("action"), MaxLength(20)] public string Action { get; set; } = "";
     [Column("comment"), MaxLength(500)] public string? Comment { get; set; }
+}
+
+/// <summary>代理人設定：委託人在期間內，新產生的待辦直接交給代理人（不連鎖轉給代理人的代理人）。</summary>
+[Table("wf_delegation")]
+public class WfDelegation : WfEntity
+{
+    [Key, Column("delegation_id")] public long DelegationId { get; set; }
+    /// <summary>委託人（原簽核人）。</summary>
+    [Column("user_id")] public long UserId { get; set; }
+    [Column("delegate_id")] public long DelegateId { get; set; }
+    [Column("start_time")] public DateTime StartTime { get; set; }
+    [Column("end_time")] public DateTime EndTime { get; set; }
+    /// <summary>只代理這個流程；空白 = 全部流程。</summary>
+    [Column("definition_code"), MaxLength(64)] public string? DefinitionCode { get; set; }
+    [Column("enabled")] public bool Enabled { get; set; } = true;
+    [Column("remark"), MaxLength(200)] public string? Remark { get; set; }
 }

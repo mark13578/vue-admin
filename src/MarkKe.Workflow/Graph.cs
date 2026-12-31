@@ -86,6 +86,8 @@ public sealed class WfNode
     public string SelfRule { get; set; } = "skip";
     /// <summary>待辦逾時小時數，0 = 不逾時。</summary>
     public int TimeoutHours { get; set; }
+    /// <summary>逾時後除了通知，還要自動做什麼：notify 只通知、approve 自動同意、returnInitiator 退回起單人、reject 否決、escalate 轉給簽核人的上級主管。</summary>
+    public string TimeoutAction { get; set; } = "notify";
 
     /// <summary>這一關的表單欄位權限（綁定這個流程的自訂表單）。沒列出的欄位 = 唯讀。</summary>
     public List<WfFieldPerm> FieldPerms { get; set; } = new();
@@ -184,6 +186,8 @@ public sealed class WfGraph
                     if (n.Mode == "ratio" && n.Ratio is < 1 or > 100) errs.Add($"簽核節點 {Label(n)} 的比例必須在 1–100");
                     if (n.SelfRule is not ("skip" or "up" or "allow")) errs.Add($"簽核節點 {Label(n)} 的起單人規則只能是 skip、up、allow");
                     if (n.TimeoutHours < 0) errs.Add($"簽核節點 {Label(n)} 的逾時時數不能是負數");
+                    if (n.TimeoutAction is not ("notify" or "approve" or "returnInitiator" or "reject" or "escalate")) errs.Add($"簽核節點 {Label(n)} 的逾時處理方式不正確");
+                    if (n.TimeoutAction != "notify" && n.TimeoutHours <= 0) errs.Add($"簽核節點 {Label(n)} 設定了逾時自動處理，請同時設定逾時時數");
                     break;
                 case WfNodeTypes.Exclusive:
                     if (ins == 0) errs.Add($"條件分支 {Label(n)} 沒有進線");

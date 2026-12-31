@@ -55,7 +55,8 @@ public class WorkflowModule : IMarkKeExtension
                     Page("我的已辦", "done", "workflow/done/index", "wf:done:list", "checkbox", 3),
                     Page("我發起的", "mine", "workflow/mine/index", "wf:mine:list", "documentation", 4),
                     Page("全部單據", "instance", "workflow/instance/index", "wf:instance:list", "monitor", 5,
-                        ("單據查詢", "wf:instance:query"), ("恢復暫停", "wf:instance:resume")),
+                        ("單據查詢", "wf:instance:query"), ("恢復暫停", "wf:instance:resume"), ("重新指派待辦", "wf:task:reassign")),
+                    Page("代理人設定", "delegation", "workflow/delegation/index", "wf:delegation:list", "peoples", 4, ("代理設定", "wf:delegation:edit")),
                     Page("流程管理", "definition", "workflow/definition/index", "wf:definition:list", "tree", 6,
                         ("流程儲存", "wf:definition:edit"), ("流程發布", "wf:definition:publish"), ("流程刪除", "wf:definition:remove")),
                 ]

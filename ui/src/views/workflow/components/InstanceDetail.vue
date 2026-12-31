@@ -50,7 +50,7 @@
         <el-divider content-position="left">待辦明細</el-divider>
         <el-table :data="d.tasks" size="small">
           <el-table-column label="關卡" min-width="120"><template #default="{ row }">{{ row.nodeName }}{{ KIND_TEXT[row.kind] }}</template></el-table-column>
-          <el-table-column label="簽核人" prop="assignee" width="110" />
+          <el-table-column label="簽核人" width="140"><template #default="{ row }">{{ row.assignee }}<el-tag v-if="row.onBehalfOf" size="small" type="warning" style="margin-left: 4px">代 {{ row.onBehalfOf }}</el-tag></template></el-table-column>
           <el-table-column label="狀態" width="100"><template #default="{ row }">{{ TASK_STATUS[row.status] || row.status }}</template></el-table-column>
           <el-table-column label="意見" prop="comment" min-width="140" show-overflow-tooltip />
           <el-table-column label="時間" width="150"><template #default="{ row }">{{ fmt(row.finishTime || row.createTime) }}</template></el-table-column>

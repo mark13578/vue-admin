@@ -20,3 +20,9 @@ export function listMine(query) { return request({ url: '/wf/instance/mine', met
 export function listInstances(query) { return request({ url: '/wf/instance/list', method: 'get', params: query }) }
 export function getInstance(id) { return request({ url: '/wf/instance/' + id, method: 'get' }) }
 export function createDefaultNotifications() { return request({ url: '/wf/definition/default-notifications', method: 'post' }) }
+
+export function reassignTasks(data) { return request({ url: '/wf/task/reassign', method: 'post', data }) }
+export function openTaskCount(userId) { return request({ url: '/wf/task/count/' + userId, method: 'get' }) }
+export function myDelegations() { return request({ url: '/wf/delegation/mine', method: 'get' }) }
+export function saveDelegation(data) { return request({ url: '/wf/delegation', method: 'post', data }) }
+export function delDelegation(id) { return request({ url: '/wf/delegation/' + id, method: 'delete' }) }

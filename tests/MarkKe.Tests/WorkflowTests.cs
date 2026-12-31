@@ -621,6 +621,147 @@ public class WorkflowTests : IClassFixture<ApiFactory>, IDisposable
         Assert.Contains("核准", done.Title);
     }
 
+    // ================================================================ 代理人、逾時自動處理、重新指派、版本
+    private static Task SetDue(Ctx c, long taskId) => InScope(c, async sp =>
+    {
+        var db = sp.GetRequiredService<WorkflowDbContext>();
+        (await db.Tasks.FirstAsync(x => x.TaskId == taskId)).DueTime = DateTime.UtcNow.AddMinutes(-5);
+        await db.SaveChangesAsync();
+    });
+
+    private static Task<int> Overdue(Ctx c) => InScope(c, sp => sp.GetRequiredService<IWorkflowService>().ProcessOverdueAsync());
+
+    [Fact]
+    public async Task Delegates_receive_the_tasks_of_the_person_they_cover_for_within_the_period_and_flow()
+    {
+        var c = NewCtx();
+        var boss = await NewUser(c, "委託人", 103); var sub = await NewUser(c, "代理人", 103); var init = await NewUser(c, "起單", 103);
+        var code = await Publish(c, Chain(Ap("a", "all", U(boss))));
+        var other = await Publish(c, Chain(Ap("a", "all", U(boss))));
+        await InScope(c, async sp =>
+        {
+            var db = sp.GetRequiredService<WorkflowDbContext>();
+            db.Delegations.Add(new WfDelegation { UserId = boss, DelegateId = sub, StartTime = DateTime.UtcNow.AddHours(-1), EndTime = DateTime.UtcNow.AddHours(1), DefinitionCode = code });
+            db.Delegations.Add(new WfDelegation { UserId = init, DelegateId = sub, StartTime = DateTime.UtcNow.AddDays(1), EndTime = DateTime.UtcNow.AddDays(2) });      // 還沒開始
+            await db.SaveChangesAsync();
+        });
+        var i1 = await Start(c, code, init);
+        var t = (await Pending(c, i1.InstanceId)).Single();
+        Assert.Equal(sub, t.AssigneeId); Assert.Equal(boss, t.OriginalAssigneeId);
+        await Act(c, t.TaskId, sub, WfActions.Approve);
+        Assert.Equal(WfInstanceStatus.Approved, (await Inst(c, i1.InstanceId)).Status);
+
+        var i2 = await Start(c, other, init);                                     // 其他流程不代理
+        Assert.Equal(boss, (await Pending(c, i2.InstanceId)).Single().AssigneeId);
+
+        // 代理人已經是同一關的簽核人：不重複
+        var both = await Publish(c, Chain(Ap("a", "all", U(boss), U(sub))));
+        var i3 = await Start(c, both, init);
+        Assert.Equal(2, (await Pending(c, i3.InstanceId)).Count);
+    }
+
+    [Fact]
+    public async Task Delegation_can_be_managed_through_the_api_by_its_owner()
+    {
+        var c = NewCtx();
+        var admin = await c.App.CreateAdminClientAsync2();
+        var sub = await NewUser(c, "API代理", 103);
+        var bad = await J(await admin.PostAsJsonAsync("/wf/delegation", new { delegateId = 1, startTime = DateTime.UtcNow, endTime = DateTime.UtcNow.AddDays(1) }));
+        Assert.Contains("自己", bad.GetProperty("msg").GetString());
+        var ok = await J(await admin.PostAsJsonAsync("/wf/delegation", new { delegateId = sub, startTime = DateTime.UtcNow, endTime = DateTime.UtcNow.AddDays(1) }));
+        Assert.Equal(200, ok.GetProperty("code").GetInt32());
+        var list = (await J(await admin.GetAsync("/wf/delegation/mine"))).GetProperty("data");
+        Assert.Equal(sub, list[0].GetProperty("delegateId").GetInt64());
+        Assert.Equal(200, (await J(await admin.DeleteAsync("/wf/delegation/" + list[0].GetProperty("delegationId").GetInt64()))).GetProperty("code").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("approve", WfInstanceStatus.Approved)]
+    [InlineData("reject", WfInstanceStatus.Rejected)]
+    [InlineData("returnInitiator", "returned")]
+    public async Task Overdue_tasks_are_handled_automatically_as_configured(string action, string expected)
+    {
+        var c = NewCtx();
+        var boss = await NewUser(c, "逾時簽核", 103); var init = await NewUser(c, "逾時起單", 103);
+        var node = Ap("a", "all", U(boss)); node.TimeoutHours = 1; node.TimeoutAction = action;
+        var code = await Publish(c, Chain(node));
+        var inst = await Start(c, code, init);
+        await SetDue(c, (await Pending(c, inst.InstanceId)).Single().TaskId);
+        Assert.Equal(1, await Overdue(c));
+        Assert.Equal(expected, (await Inst(c, inst.InstanceId)).Status);
+        if (action == "returnInitiator") Assert.Equal(init, (await Pending(c, inst.InstanceId)).Single().AssigneeId);
+        var log = await InScope(c, sp => sp.GetRequiredService<WorkflowDbContext>().Logs.AsNoTracking().Where(l => l.InstanceId == inst.InstanceId).ToListAsync());
+        Assert.Contains(log, l => l.Comment != null && l.Comment.Contains("逾時自動"));
+        Assert.Equal(0, await Overdue(c));
+    }
+
+    [Fact]
+    public async Task Overdue_escalation_transfers_to_the_next_department_leader_and_keeps_notifying_only_otherwise()
+    {
+        var c = NewCtx();
+        var top = await NewUser(c, "上級主管", 103);
+        var dept = await NewDept(c, "逾時部", 100, null);
+        var parent = await NewDept(c, "逾時上層", 100, top);
+        await InScope(c, async sp => { var db = sp.GetRequiredService<MarkKeDbContext>(); var d = await db.SysDepts.FirstAsync(x => x.DeptId == dept); d.ParentId = parent; d.Ancestors = (await db.SysDepts.FirstAsync(x => x.DeptId == parent)).Ancestors + "," + parent; await db.SaveChangesAsync(); });
+        var worker = await NewUser(c, "逾時承辦", dept); var init = await NewUser(c, "逾時起單二", 103);
+        var node = Ap("a", "all", U(worker)); node.TimeoutHours = 1; node.TimeoutAction = "escalate";
+        var inst = await Start(c, await Publish(c, Chain(node)), init);
+        await SetDue(c, (await Pending(c, inst.InstanceId)).Single().TaskId);
+        await Overdue(c);
+        Assert.Equal(top, (await Pending(c, inst.InstanceId)).Single().AssigneeId);
+
+        // 只通知：單據維持原狀
+        var n2 = Ap("a", "all", U(worker)); n2.TimeoutHours = 1;
+        var i2 = await Start(c, await Publish(c, Chain(n2)), init);
+        await SetDue(c, (await Pending(c, i2.InstanceId)).Single().TaskId);
+        await Overdue(c);
+        Assert.Equal(worker, (await Pending(c, i2.InstanceId)).Single().AssigneeId);
+        Assert.Contains(c.Notes.Of("wf.overdue"), p => p["instanceId"] == i2.InstanceId.ToString());
+
+        Assert.Contains(Chain(Ap("a", "all", U(1))).Also(g => { g.Nodes[1].TimeoutAction = "x"; }).Validate(), e => e.Contains("逾時處理"));
+        Assert.Contains(Chain(Ap("a", "all", U(1))).Also(g => { g.Nodes[1].TimeoutAction = "approve"; }).Validate(), e => e.Contains("逾時時數"));
+    }
+
+    [Fact]
+    public async Task Reassigning_hands_all_open_tasks_to_another_person_and_skips_conflicts()
+    {
+        var c = NewCtx();
+        var gone = await NewUser(c, "離職者", 103); var heir = await NewUser(c, "接手者", 103); var init = await NewUser(c, "異動起單", 103);
+        var code = await Publish(c, Chain(Ap("a", "all", U(gone))));
+        var both = await Publish(c, Chain(Ap("a", "all", U(gone), U(heir))));
+        var i1 = await Start(c, code, init); var i2 = await Start(c, both, init);
+        var (moved, skipped) = await InScope(c, sp => sp.GetRequiredService<IWorkflowService>().ReassignAsync(gone, heir, 1, "離職交接"));
+        Assert.Equal((1, 1), (moved, skipped));
+        Assert.Equal(heir, (await Pending(c, i1.InstanceId)).Single().AssigneeId);
+        Assert.Equal(2, (await Pending(c, i2.InstanceId)).Count);
+        await Act(c, (await Pending(c, i1.InstanceId)).Single().TaskId, heir, WfActions.Approve);
+        Assert.Equal(WfInstanceStatus.Approved, (await Inst(c, i1.InstanceId)).Status);
+    }
+
+    [Fact]
+    public async Task Running_instances_stay_on_the_flow_version_they_started_with()
+    {
+        var c = NewCtx();
+        var a = await NewUser(c, "版本甲", 103); var b = await NewUser(c, "版本乙", 103); var init = await NewUser(c, "版本起單", 103);
+        var code = await Publish(c, Chain(Ap("a", "all", U(a))));
+        var old = await Start(c, code, init);
+        await InScope(c, async sp =>                                       // 發布第二版：多一關
+        {
+            var db = sp.GetRequiredService<WorkflowDbContext>();
+            foreach (var d in await db.Definitions.Where(x => x.Code == code).ToListAsync()) d.Status = "2";
+            db.Definitions.Add(new WfDefinition { Code = code, Name = "v2", Version = 2, Status = "1", GraphJson = Chain(Ap("a", "all", U(a)), Ap("b", "all", U(b))).ToJson(), PublishTime = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        });
+        var fresh = await Start(c, code, init);
+        Assert.Equal(2, fresh.Version);
+        await Approve(c, old.InstanceId, a);
+        Assert.Equal(WfInstanceStatus.Approved, (await Inst(c, old.InstanceId)).Status);                  // 舊單照舊版：一關就結束
+        await Approve(c, fresh.InstanceId, a);
+        Assert.Equal(WfInstanceStatus.Running, (await Inst(c, fresh.InstanceId)).Status);                // 新單走兩關
+        await Approve(c, fresh.InstanceId, b);
+        Assert.Equal(WfInstanceStatus.Approved, (await Inst(c, fresh.InstanceId)).Status);
+    }
+
     private static async Task<JsonElement> J(HttpResponseMessage r) => await r.Content.ReadFromJsonAsync<JsonElement>();
 }
 
@@ -635,4 +776,9 @@ internal static class WorkflowTestHttp
         client.DefaultRequestHeaders.Authorization = new global::System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", json.GetProperty("token").GetString());
         return client;
     }
+}
+
+internal static class GraphTestExt
+{
+    public static WfGraph Also(this WfGraph g, Action<WfGraph> a) { a(g); return g; }
 }

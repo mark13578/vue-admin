@@ -220,9 +220,14 @@ public class WfInstanceController : WorkflowControllerBase
         var me = MyUserId;
         var q = from t in _db.Tasks.AsNoTracking() join i in _db.Instances.AsNoTracking() on t.InstanceId equals i.InstanceId
                 where t.AssigneeId == me && t.Status == "pending" && i.Status != "paused" orderby t.TaskId descending
-                select new { t.TaskId, t.InstanceId, i.DocNo, i.Title, i.DefinitionName, t.NodeName, t.Kind, t.CreateTime, t.DueTime, i.InitiatorId };
+                select new { t.TaskId, t.InstanceId, i.DocNo, i.Title, i.DefinitionName, t.NodeName, t.Kind, t.CreateTime, t.DueTime, i.InitiatorId, t.OriginalAssigneeId };
         var total = await q.LongCountAsync();
-        return Page(await WithNames(await q.Skip(Skip(page)).Take(Take(page)).ToListAsync(), r => r.InitiatorId), total);
+        var rows = await q.Skip(Skip(page)).Take(Take(page)).ToListAsync();
+        var origIds = rows.Where(r => r.OriginalAssigneeId != null).Select(r => r.OriginalAssigneeId!.Value).Distinct().ToList();
+        var names = await _core.SysUsers.AsNoTracking().Where(u => origIds.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.NickName);
+        var list = await WithNames(rows, r => r.InitiatorId);
+        foreach (var d in list.Cast<Dictionary<string, object?>>()) d["onBehalfOf"] = d["originalAssigneeId"] is long o ? names.GetValueOrDefault(o, "#" + o) : null;
+        return Page(list, total);
     }
 
     /// <summary>我已辦的。</summary>
@@ -261,6 +266,64 @@ public class WfInstanceController : WorkflowControllerBase
         return Page(await WithNames(rows, r => r.InitiatorId), total);
     }
 
+    public class ReassignBody { public long FromUserId { get; set; } public long ToUserId { get; set; } public string? Comment { get; set; } }
+
+    /// <summary>組織異動／離職：把某人所有待辦改交給另一人。</summary>
+    [RequirePermission("wf:task:reassign")]
+    [Log(Title = "待辦重新指派", BusinessType = BusinessType.Update)]
+    [HttpPost("task/reassign")]
+    public async Task<IActionResult> Reassign([FromBody] ReassignBody body)
+    {
+        var (moved, skipped) = await _wf.ReassignAsync(body.FromUserId, body.ToUserId, MyUserId, body.Comment, HttpContext.RequestAborted);
+        return Ok(AjaxResult.Success($"已改交 {moved} 筆待辦" + (skipped > 0 ? $"，{skipped} 筆因對方在同一關已有待辦而略過" : ""), new { moved, skipped }));
+    }
+
+    /// <summary>某人目前待辦的數量（重新指派前先看）。</summary>
+    [RequirePermission("wf:task:reassign")]
+    [HttpGet("task/count/{userId:long}")]
+    public async Task<IActionResult> OpenCount(long userId)
+        => Ok(AjaxResult.Success("操作成功", await _db.Tasks.CountAsync(t => t.AssigneeId == userId && (t.Status == "pending" || t.Status == "waiting"))));
+
+    // ---- 代理人設定（每個人管理自己的）
+    public class DelegationBody { public long? DelegationId { get; set; } public long DelegateId { get; set; } public DateTime StartTime { get; set; } public DateTime EndTime { get; set; } public string? DefinitionCode { get; set; } public bool Enabled { get; set; } = true; public string? Remark { get; set; } }
+
+    [HttpGet("delegation/mine")]
+    public async Task<IActionResult> MyDelegations()
+    {
+        var me = MyUserId;
+        var rows = await _db.Delegations.AsNoTracking().Where(d => d.UserId == me).OrderByDescending(d => d.DelegationId).ToListAsync();
+        var ids = rows.Select(r => r.DelegateId).Distinct().ToList();
+        var names = await _core.SysUsers.AsNoTracking().Where(u => ids.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.NickName);
+        return Ok(AjaxResult.Success("操作成功", rows.Select(r => new { r.DelegationId, r.DelegateId, delegateName = names.GetValueOrDefault(r.DelegateId, ""), r.StartTime, r.EndTime, r.DefinitionCode, r.Enabled, r.Remark })));
+    }
+
+    [HttpPost("delegation")]
+    [Log(Title = "代理人設定", BusinessType = BusinessType.Update)]
+    public async Task<IActionResult> SaveDelegation([FromBody] DelegationBody b)
+    {
+        var me = MyUserId;
+        if (b.DelegateId == me) throw new ServiceException("不能指定自己當代理人");
+        if (b.EndTime <= b.StartTime) throw new ServiceException("結束時間要晚於開始時間");
+        if (!await _core.SysUsers.AnyAsync(u => u.UserId == b.DelegateId && u.Status == MarkKe.Common.Constants.MarkKeConstants.Normal && u.DelFlag == MarkKe.Common.Constants.MarkKeConstants.DelFlagExist)) throw new ServiceException("代理人不存在或已停用");
+        var code = string.IsNullOrWhiteSpace(b.DefinitionCode) ? null : b.DefinitionCode.Trim();
+        WfDelegation d;
+        if (b.DelegationId is { } id) d = await _db.Delegations.FirstOrDefaultAsync(x => x.DelegationId == id && x.UserId == me) ?? throw new ServiceException("設定不存在");
+        else { d = new WfDelegation { UserId = me }; _db.Delegations.Add(d); }
+        d.DelegateId = b.DelegateId; d.StartTime = b.StartTime.ToUniversalTime(); d.EndTime = b.EndTime.ToUniversalTime(); d.DefinitionCode = code; d.Enabled = b.Enabled; d.Remark = b.Remark;
+        await _db.SaveChangesAsync();
+        return Ok(AjaxResult.Success());
+    }
+
+    [HttpDelete("delegation/{id:long}")]
+    public async Task<IActionResult> DeleteDelegation(long id)
+    {
+        var me = MyUserId;
+        var d = await _db.Delegations.FirstOrDefaultAsync(x => x.DelegationId == id && x.UserId == me) ?? throw new ServiceException("設定不存在");
+        _db.Delegations.Remove(d);
+        await _db.SaveChangesAsync();
+        return Ok(AjaxResult.Success());
+    }
+
     /// <summary>單據明細：基本資料、待辦與簽核紀錄。只有相關的人（起單人、曾被指派的人）或有查詢權限的人看得到。</summary>
     [HttpGet("instance/{id:long}")]
     public async Task<IActionResult> Detail(long id)
@@ -279,7 +342,7 @@ public class WfInstanceController : WorkflowControllerBase
         {
             i.InstanceId, i.DocNo, i.Title, i.DefinitionCode, i.DefinitionName, i.Version, i.BusinessKey, i.Status, i.PauseReason, i.StartTime, i.EndTime, i.InitiatorId, initiator = N(i.InitiatorId),
             data = filteredData,
-            tasks = tasks.Select(t => new { t.TaskId, t.NodeId, t.NodeName, t.AssigneeId, assignee = N(t.AssigneeId), t.Kind, t.Status, t.Action, t.Comment, t.CreateTime, t.DueTime, t.FinishTime }),
+            tasks = tasks.Select(t => new { t.TaskId, t.NodeId, t.NodeName, t.AssigneeId, assignee = N(t.AssigneeId), onBehalfOf = t.OriginalAssigneeId is { } o ? N(o) : null, t.Kind, t.Status, t.Action, t.Comment, t.CreateTime, t.DueTime, t.FinishTime }),
             logs = logs.Select(l => new { l.LogId, l.NodeName, l.UserId, user = N(l.UserId), l.Action, l.Comment, l.CreateTime })
         }));
     }
