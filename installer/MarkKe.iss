@@ -76,6 +76,10 @@ Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "DbH
 Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "DbPort"; ValueData: "{code:GetDbPort}"
 Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "DbName"; ValueData: "{code:GetDbName}"
 Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "DbUser"; ValueData: "{code:GetDbUser}"
+Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "SiteTitle"; ValueData: "{code:GetSiteTitle}"
+Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "CacheProvider"; ValueData: "{code:GetCacheProvider}"
+Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "RedisHost"; ValueData: "{code:GetRedisHost}"
+Root: HKLM; Subkey: "Software\MarkKe\Server"; ValueType: string; ValueName: "RedisPort"; ValueData: "{code:GetRedisPort}"
 
 [UninstallDelete]
 Type: files; Name: "{app}\開啟 MarkKe 後台.url"
@@ -94,6 +98,12 @@ var
   DbEdits: array[0..4] of TNewEdit;      // 0 主機、1 連接埠、2 資料庫名稱、3 帳號、4 密碼
   DbNote: TNewStaticText;
   LastDbDefaultPort: String;
+  SitePage: TWizardPage;
+  TitleEdit: TNewEdit;
+  CacheCombo: TNewComboBox;
+  CacheNote: TNewStaticText;
+  RedisLabels: array[0..2] of TNewStaticText;
+  RedisEdits: array[0..2] of TNewEdit;   // 0 主機、1 連接埠、2 密碼
   ConfigFailed: Boolean;
 
 // ---------- 取值（命令列參數 > 上次安裝的設定 > 預設值）----------
@@ -194,6 +204,37 @@ function GetDbPort(Param: String): String;     begin Result := Trim(DbEdits[1].T
 function GetDbName(Param: String): String;     begin Result := Trim(DbEdits[2].Text); end;
 function GetDbUser(Param: String): String;     begin Result := Trim(DbEdits[3].Text); end;
 
+// ---------- 網站與快取 ----------
+function MakeLabel(Parent: TWinControl; Left, Top, Width, Height: Integer; Caption: String): TNewStaticText;
+begin
+  Result := TNewStaticText.Create(Parent);
+  Result.Parent := Parent;
+  Result.Left := Left; Result.Top := Top;
+  if Width > 0 then begin Result.AutoSize := False; Result.WordWrap := True; Result.Width := Width; Result.Height := Height; end;
+  Result.Caption := Caption;
+end;
+
+function GetSiteTitle(Param: String): String;     begin Result := Trim(TitleEdit.Text); end;
+function UseRedis: Boolean;                       begin Result := CacheCombo.ItemIndex = 1; end;
+function GetCacheProvider(Param: String): String; begin if UseRedis then Result := 'Redis' else Result := 'Memory'; end;
+function GetRedisHost(Param: String): String;     begin Result := Trim(RedisEdits[0].Text); end;
+function GetRedisPort(Param: String): String;     begin Result := Trim(RedisEdits[1].Text); end;
+
+procedure UpdateCacheControls;
+var i: Integer;
+begin
+  for i := 0 to 2 do begin RedisLabels[i].Visible := UseRedis; RedisEdits[i].Visible := UseRedis; end;
+  if UseRedis then
+    CacheNote.Caption := '連到您已經有的 Redis 伺服器（安裝程式不會替您安裝 Redis）。只有要同時執行多個伺服器（負載平衡）時才需要，那時各台必須共用同一個 Jwt:Secret 與上傳資料夾。'
+  else
+    CacheNote.Caption := '單一台伺服器使用內建的記憶體快取即可，不需要 Redis。伺服器重新啟動後，登入狀態與快取會重新開始。';
+end;
+
+procedure CacheComboChange(Sender: TObject);
+begin
+  UpdateCacheControls;
+end;
+
 procedure UpdateDbControls;
 var i: Integer; sqlite: Boolean; newDefault: String;
 begin
@@ -293,6 +334,46 @@ begin
   DbEdits[4].Text := ExpandConstant('{param:DBPASS|}');
   LastDbDefaultPort := '';
   UpdateDbControls;
+
+  // ---- 網站與快取頁 ----
+  SitePage := CreateCustomPage(DbPage.ID, '網站與快取', '設定網站標題與快取');
+  MakeLabel(SitePage.Surface, 0, 3, 0, 0, '網站標題：');
+  TitleEdit := TNewEdit.Create(SitePage);
+  TitleEdit.Parent := SitePage.Surface;
+  TitleEdit.Left := ScaleX(90); TitleEdit.Top := 0; TitleEdit.Width := SitePage.SurfaceWidth - ScaleX(90);
+  if ExpandConstant('{param:TITLE|}') <> '' then TitleEdit.Text := ExpandConstant('{param:TITLE|}')
+  else if PrevValue('SiteTitle') <> '' then TitleEdit.Text := PrevValue('SiteTitle')
+  else TitleEdit.Text := '小柯後台框架';
+  MakeLabel(SitePage.Surface, 0, ScaleY(26), SitePage.SurfaceWidth, ScaleY(32), '顯示在登入頁、左上角與瀏覽器分頁。之後可改設定檔 appsettings.Local.json 的 Site:Title（留空使用預設）。');
+
+  MakeLabel(SitePage.Surface, 0, ScaleY(76), 0, 0, '快取：');
+  CacheCombo := TNewComboBox.Create(SitePage);
+  CacheCombo.Parent := SitePage.Surface;
+  CacheCombo.Style := csDropDownList;
+  CacheCombo.Left := ScaleX(90); CacheCombo.Top := ScaleY(72); CacheCombo.Width := SitePage.SurfaceWidth - ScaleX(90);
+  CacheCombo.Items.Add('記憶體（內建，建議）');
+  CacheCombo.Items.Add('Redis（連到既有的 Redis 伺服器）');
+  CacheCombo.OnChange := @CacheComboChange;
+  CacheNote := TNewStaticText.Create(SitePage);
+  CacheNote.Parent := SitePage.Surface;
+  CacheNote.Left := 0; CacheNote.Top := ScaleY(100); CacheNote.Width := SitePage.SurfaceWidth; CacheNote.AutoSize := False; CacheNote.WordWrap := True; CacheNote.Height := ScaleY(48);
+  for i := 0 to 2 do
+  begin
+    RedisLabels[i] := TNewStaticText.Create(SitePage);
+    RedisLabels[i].Parent := SitePage.Surface;
+    RedisLabels[i].Left := 0; RedisLabels[i].Top := ScaleY(156 + i * 28) + 3;
+    RedisEdits[i] := TNewEdit.Create(SitePage);
+    RedisEdits[i].Parent := SitePage.Surface;
+    RedisEdits[i].Left := ScaleX(150); RedisEdits[i].Top := ScaleY(156 + i * 28); RedisEdits[i].Width := SitePage.SurfaceWidth - ScaleX(150);
+  end;
+  RedisLabels[0].Caption := 'Redis 位址：'; RedisLabels[1].Caption := '連接埠：'; RedisLabels[2].Caption := '密碼（選填；升級時留空表示沿用）：';
+  RedisEdits[2].PasswordChar := '*';
+  m := ParamOr('CACHE', 'CacheProvider', 'Memory');
+  if SameText(m, 'Redis') then CacheCombo.ItemIndex := 1 else CacheCombo.ItemIndex := 0;
+  RedisEdits[0].Text := ParamOr('REDISHOST', 'RedisHost', 'localhost');
+  RedisEdits[1].Text := ParamOr('REDISPORT', 'RedisPort', '6379');
+  RedisEdits[2].Text := ExpandConstant('{param:REDISPASS|}');
+  UpdateCacheControls;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -385,10 +466,39 @@ begin
   Result := True;
 end;
 
+function ValidateSite(var Err: String): Boolean;
+var rc: Integer; who: String; res: AnsiString;
+begin
+  Result := False;
+  if Pos('"', GetSiteTitle('')) > 0 then begin Err := '網站標題不能包含雙引號。'; Exit; end;
+  if UseRedis then
+  begin
+    if GetRedisHost('') = '' then begin Err := '請填 Redis 伺服器位址。'; Exit; end;
+    if Pos(',', GetRedisHost('') + RedisEdits[2].Text) + Pos(';', GetRedisHost('') + RedisEdits[2].Text) > 0 then
+    begin Err := 'Redis 位址與密碼不能包含逗號或分號。'; Exit; end;
+    if (StrToIntDef(GetRedisPort(''), -1) < 1) or (StrToIntDef(GetRedisPort(''), -1) > 65535) then
+    begin Err := 'Redis 連接埠必須是 1 到 65535 的數字。'; Exit; end;
+    ExtractTemporaryFile('Test-Tcp.ps1');
+    if Exec(Ps, '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\Test-Tcp.ps1') + '" -HostName "' + GetRedisHost('') + '" -Port ' + GetRedisPort('') +
+            ' -ResultFile "' + ExpandConstant('{tmp}\tcp-result.txt') + '"', '', SW_HIDE, ewWaitUntilTerminated, rc) and (rc = 1) then
+    begin
+      who := '';
+      if LoadStringFromFile(ExpandConstant('{tmp}\tcp-result.txt'), res) then who := Trim(String(res));
+      Err := '連不上 Redis ' + GetRedisHost('') + ':' + GetRedisPort('') + '：' + who;
+      Exit;
+    end;
+  end;
+  Result := True;
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 var err: String;
 begin
   Result := True;
+  if CurPageID = SitePage.ID then
+  begin
+    if not ValidateSite(err) then begin MsgBox(err, mbError, MB_OK); Result := False; end;
+  end;
   if CurPageID = DbPage.ID then
   begin
     if not ValidateSettings(err) then begin MsgBox(err, mbError, MB_OK); Result := False; end;
@@ -401,6 +511,7 @@ var err, prevDir, ver: String; rc: Integer;
 begin
   Result := '';
   if not ValidateSettings(err) then begin Result := err; Exit; end;
+  if not ValidateSite(err) then begin Result := err; Exit; end;
 
   prevDir := PrevValue('InstallDir');
   if prevDir = '' then prevDir := ExpandConstant('{app}');
@@ -421,7 +532,7 @@ var lines: TArrayOfString; argsFile: String; rc: Integer; fw: String;
 begin
   argsFile := ExpandConstant('{tmp}\markke-setup.args');
   if WizardIsTaskSelected('firewall') and (ModeIndex <> 2) then fw := '1' else fw := '0';
-  SetArrayLength(lines, 15);
+  SetArrayLength(lines, 20);
   lines[0] := 'AppDir=' + ExpandConstant('{app}');
   lines[1] := 'DataDir=' + DataDir;
   lines[2] := 'Mode=' + GetModeName('');
@@ -437,6 +548,11 @@ begin
   lines[12] := 'DbName=' + GetDbName('');
   lines[13] := 'DbUser=' + GetDbUser('');
   lines[14] := 'DbPassword=' + DbEdits[4].Text;
+  lines[15] := 'Title=' + GetSiteTitle('');
+  lines[16] := 'CacheProvider=' + GetCacheProvider('');
+  lines[17] := 'RedisHost=' + GetRedisHost('');
+  lines[18] := 'RedisPort=' + GetRedisPort('');
+  lines[19] := 'RedisPassword=' + RedisEdits[2].Text;
   SaveStringsToUTF8File(argsFile, lines, False);
   WizardForm.StatusLabel.Caption := '正在設定伺服器（服務／網站／防火牆），並等待啟動...';
   WizardForm.Repaint;
@@ -486,6 +602,9 @@ begin
   end;
   if DbCombo.ItemIndex > 0 then s := s + '：' + GetDbHost('') + ':' + GetDbPort('') + ' / ' + GetDbName('');
   Result := Result + NewLine + NewLine + '資料庫：' + NewLine + Space + s;
+  if UseRedis then s := 'Redis：' + GetRedisHost('') + ':' + GetRedisPort('') else s := '記憶體（內建）';
+  Result := Result + NewLine + NewLine + '快取：' + NewLine + Space + s;
+  if GetSiteTitle('') <> '' then Result := Result + NewLine + NewLine + '網站標題：' + NewLine + Space + GetSiteTitle('');
   Result := Result + NewLine + NewLine + '資料位置（升級與解除安裝時保留）：' + NewLine + Space + DataDir;
   if MemoTasksInfo <> '' then Result := Result + NewLine + NewLine + MemoTasksInfo;
 end;

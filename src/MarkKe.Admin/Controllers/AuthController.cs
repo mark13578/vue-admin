@@ -43,6 +43,17 @@ public class AuthController : ControllerBase
         _cache = cache;
     }
 
+    /// <summary>網站標題等公開設定。標題來自設定檔 Site:Title（安裝程式的「網站標題」欄位會寫進去），沒設定時回傳空值，前端用建置時的預設標題。</summary>
+    [AllowAnonymous]
+    [HttpGet("siteConfig")]
+    public IActionResult GetSiteConfig([FromServices] IConfiguration configuration)
+    {
+        var title = configuration["Site:Title"]?.Trim();
+        var ajax = AjaxResult.Success();
+        ajax["title"] = string.IsNullOrEmpty(title) ? null : title;
+        return Ok(ajax);
+    }
+
     [AllowAnonymous]
     [HttpGet("captchaImage")]
     public async Task<IActionResult> GetCaptchaImage([FromQuery] string? tenantCode = null)

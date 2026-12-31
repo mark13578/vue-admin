@@ -29,6 +29,10 @@ powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Version 1.
 - IIS 模式的連接埠由網站繫結決定；憑證請在 IIS 管理員設定。
 - 前端與 API 在**同一個連接埠**：網頁在 `/`，API 在 `/prod-api/`，健康檢查在 `/health`、API 文件在 `/swagger-ui/`。
 
+### 網站標題與快取
+
+「網站與快取」頁可設定網站標題（預設「小柯後台框架」，寫入 `appsettings.Local.json` 的 `Site:Title`，之後直接改設定檔再重啟即可），以及快取：**記憶體**（預設）或 **Redis**。單一台伺服器用記憶體就好，不需要 Redis；只有同時跑多台伺服器時才需要，且各台要共用同一個 `Jwt:Secret` 與上傳資料夾。安裝程式只連既有的 Redis，不會替您安裝。
+
 ### 資料庫
 
 安裝畫面可選 **SQLite（預設，內建、不需另外安裝）／MySQL（MariaDB）／SQL Server／PostgreSQL**。選非 SQLite 時填伺服器位址、連接埠（自動帶入該資料庫的預設值）、資料庫名稱、帳號與密碼，安裝程式會組好連線字串寫進 `appsettings.Local.json`。
@@ -69,6 +73,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Version 1.
 ```powershell
 .\MarkKe-Setup-1.0.1.exe /VERYSILENT /MODE=service /PORT=80 /DBPROVIDER=MySql /DBHOST=db01 /DBPORT=3306 /DBNAME=markke /DBUSER=markke /DBPASS=xxxx
 ```
+
+網站與快取參數：`/TITLE="公司後台"`（網站標題）、`/CACHE`（`Memory` 或 `Redis`）、`/REDISHOST`、`/REDISPORT`、`/REDISPASS`（升級留空沿用）。
 
 資料庫參數：`/DBPROVIDER`（`Sqlite`、`MySql`、`SqlServer`、`PostgreSql`）、`/DBHOST`、`/DBPORT`、`/DBNAME`、`/DBUSER`、`/DBPASS`。
 

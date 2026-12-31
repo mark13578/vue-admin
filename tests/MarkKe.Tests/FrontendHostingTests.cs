@@ -82,3 +82,22 @@ public class FrontendHostingTests : IClassFixture<ApiFactory>, IDisposable
         Assert.Equal(200, (await c.GetFromJsonAsync<JsonElement>("/captchaImage")).GetProperty("code").GetInt32());
     }
 }
+
+/// <summary>網站標題（Site:Title）：公開端點，沒設定時回空值。</summary>
+public class SiteConfigTests : IClassFixture<ApiFactory>
+{
+    private readonly ApiFactory _f;
+    public SiteConfigTests(ApiFactory f) => _f = f;
+
+    [Fact]
+    public async Task Site_title_is_empty_by_default_and_follows_the_setting_without_login()
+    {
+        var plain = await _f.CreateClient().GetFromJsonAsync<JsonElement>("/siteConfig");
+        Assert.Equal(200, plain.GetProperty("code").GetInt32());
+        Assert.Equal(JsonValueKind.Null, plain.GetProperty("title").ValueKind);
+
+        using var custom = _f.WithWebHostBuilder(b => b.UseSetting("Site:Title", "  我的公司後台 "));
+        var j = await custom.CreateClient().GetFromJsonAsync<JsonElement>("/siteConfig");
+        Assert.Equal("我的公司後台", j.GetProperty("title").GetString());
+    }
+}

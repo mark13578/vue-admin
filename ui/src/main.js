@@ -1,3 +1,4 @@
+import defaultSettings from '@/settings'
 import { createApp } from 'vue'
 
 import Cookies from 'js-cookie'
@@ -81,4 +82,12 @@ app.use(ElementPlus, {
   size: Cookies.get('size') || 'default'
 })
 
-app.mount('#app')
+// 網站標題可在伺服器設定（Site:Title），啟動時先取得再掛載，登入頁才不會閃一下預設標題
+fetch(import.meta.env.VITE_APP_BASE_API + '/siteConfig')
+  .then(r => r.json())
+  .then(res => { if (res && res.title) defaultSettings.title = res.title })
+  .catch(() => {})
+  .finally(() => {
+    document.title = defaultSettings.title
+    app.mount('#app')
+  })

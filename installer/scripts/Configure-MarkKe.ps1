@@ -21,6 +21,9 @@ $certPass = $a.CertPassword
 $firewall = $a.Firewall -eq '1'
 $dbProvider = $a.DbProvider               # Sqlite | MySql | SqlServer | PostgreSql；空白 = 不動資料庫設定
 $dbHost = $a.DbHost; $dbPort = $a.DbPort; $dbName = $a.DbName; $dbUser = $a.DbUser; $dbPass = $a.DbPassword
+$hasTitle = $a.ContainsKey('Title'); $siteTitle = $a.Title            # 網站標題；空白 = 使用前端內建預設
+$cacheProvider = $a.CacheProvider                                      # Memory | Redis；空白 = 不動快取設定
+$redisHost = $a.RedisHost; $redisPort = $a.RedisPort; $redisPass = $a.RedisPassword
 $svcName  = 'MarkKeAdmin'
 $siteName = 'MarkKe'
 $ruleName = 'MarkKe Server'
@@ -79,6 +82,29 @@ try {
         $cfg.Database | Add-Member -NotePropertyName Provider -NotePropertyValue $dbProvider -Force
         $cfg.ConnectionStrings | Add-Member -NotePropertyName Default -NotePropertyValue $conn -Force
         Write-Host "資料庫：$dbProvider"
+    }
+
+    # 快取：安裝畫面有選才處理。Redis 只是連線設定，安裝程式不會安裝 Redis。密碼留空代表沿用現有密碼。
+    if ($cacheProvider) {
+        foreach ($sec in 'Cache') { if (-not $cfg.PSObject.Properties[$sec]) { $cfg | Add-Member -NotePropertyName $sec -NotePropertyValue ([pscustomobject]@{}) } }
+        if ($cacheProvider -eq 'Redis') {
+            $curRedis = if ($cfg.Cache.PSObject.Properties['RedisConnection']) { $cfg.Cache.RedisConnection } else { $null }
+            if (-not $redisPass -and $curRedis -match '(?i)password=([^,]*)') { $redisPass = $Matches[1] }
+            $rc = "${redisHost}:${redisPort},abortConnect=false"
+            if ($redisPass) { $rc += ",password=$redisPass" }
+            $cfg.Cache | Add-Member -NotePropertyName Provider -NotePropertyValue 'Redis' -Force
+            $cfg.Cache | Add-Member -NotePropertyName RedisConnection -NotePropertyValue $rc -Force
+        } else {
+            $cfg.Cache | Add-Member -NotePropertyName Provider -NotePropertyValue 'Memory' -Force
+        }
+        Write-Host "快取：$cacheProvider"
+    }
+
+    # 網站標題：每次依畫面寫入；留空代表移除，改用前端內建的預設標題
+    if ($hasTitle) {
+        if (-not $cfg.PSObject.Properties['Site']) { $cfg | Add-Member -NotePropertyName Site -NotePropertyValue ([pscustomobject]@{}) }
+        if ($siteTitle) { $cfg.Site | Add-Member -NotePropertyName Title -NotePropertyValue $siteTitle -Force } elseif ($cfg.Site.PSObject.Properties['Title']) { $cfg.Site.PSObject.Properties.Remove('Title') }
+        Write-Host "網站標題：$siteTitle"
     }
 
     Set-Default $cfg 'Database:Provider' 'Sqlite'
