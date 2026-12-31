@@ -63,6 +63,18 @@ public class BlogPublicController : ControllerBase
     [SkipTenantFilter]
     public IActionResult Root() => Redirect("/blog/" + TenantConstants.DefaultTenantCode);
 
+    /// <summary>內嵌的前台資源（程式碼上色用的 highlight.js，BSD-3 授權，隨模組一起發行，不連外部 CDN）。</summary>
+    [HttpGet("assets/{file}")]
+    [SkipTenantFilter]
+    public IActionResult Asset(string file)
+    {
+        var type = file switch { "highlight.min.js" => "text/javascript", "hljs-light.css" => "text/css", _ => null };
+        var stream = type is null ? null : typeof(BlogPublicController).Assembly.GetManifestResourceStream("assets/" + file);
+        if (stream is null) return NotFound();
+        Response.Headers.CacheControl = "public, max-age=86400";
+        return File(stream, type + "; charset=utf-8");
+    }
+
     [HttpGet("{tenant}")]
     public async Task<IActionResult> Index(string tenant, string? q, long? category, long? tag, int page = 1)
     {
@@ -175,6 +187,8 @@ public class BlogPublicController : ControllerBase
         => Redirect($"{Base}/guestbook?msg={await SaveCommentAsync(0, parentId, nickname, email, content, website)}#comments");
 
     /// <summary>新增留言或回覆；回傳要帶回頁面的訊息代碼。</summary>
+    private static string Truncate(string s, int n) => s.Length > n ? s[..n] : s;
+
     private async Task<string> SaveCommentAsync(long articleId, long? parentId, string? nickname, string? email, string? content, string? website)
     {
         if (!string.IsNullOrEmpty(website)) return "ok";                              // 蜜罐被填：假裝成功，不寫入
@@ -188,8 +202,10 @@ public class BlogPublicController : ControllerBase
             if (parent is null) return "invalid";                                      // 只能回覆同一處、已顯示的留言
         }
 
-        // 同一個 IP 10 分鐘內最多 5 則
         var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        if (await _db.Blocks.AsNoTracking().AnyAsync(b => (b.Kind == "ip" && b.Value == ip) || (b.Kind == "nickname" && b.Value == nickname))) return "blocked";
+
+        // 同一個 IP 10 分鐘內最多 5 則
         var key = $"blog:comment:{Tenant.TenantId}:{ip}";
         var count = await _cache.GetAsync<int?>(key) ?? 0;
         if (count >= 5) return "toomany";
@@ -198,7 +214,7 @@ public class BlogPublicController : ControllerBase
         _db.Comments.Add(new BlogComment
         {
             ArticleId = articleId, ParentId = parent?.CommentId, MainId = parent is null ? null : parent.MainId ?? parent.CommentId,
-            Nickname = nickname, Email = string.IsNullOrEmpty(email) ? null : email, Content = content, Ip = ip, Status = _requireApproval ? "0" : "1"
+            Nickname = nickname, Email = string.IsNullOrEmpty(email) ? null : email, Content = content, Ip = ip, UserAgent = Truncate(Request.Headers.UserAgent.ToString(), 300), Status = _requireApproval ? "0" : "1"
         });
         await _db.SaveChangesAsync();
         return _requireApproval ? "pending" : "ok";
@@ -259,6 +275,7 @@ public class BlogPublicController : ControllerBase
         {
             "ok" => "<p class=\"notice ok\">留言已送出，謝謝。</p>",
             "pending" => "<p class=\"notice ok\">留言已送出，審核通過後會顯示。</p>",
+            "blocked" => "<p class=\"notice err\">目前無法送出留言。</p>",
             "toomany" => "<p class=\"notice err\">留言太頻繁，請稍後再試。</p>",
             "invalid" => "<p class=\"notice err\">請填寫暱稱與留言內容（暱稱最長 50 字、留言最長 1000 字）。</p>",
             "liked" => "<p class=\"notice ok\">你已經按過讚了。</p>",
@@ -325,6 +342,19 @@ public class BlogPublicController : ControllerBase
     private static string E(string? s) => Encoder.Encode(s ?? "");
     private static string Date(DateTime? t) => t is null ? "" : DateTime.SpecifyKind(t.Value, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd");
 
+    /// <summary>程式碼區塊：統一成 pre &gt; code、自動偵測語言上色、右上角「複製」按鈕。Quill 的程式碼區塊是 pre.ql-syntax（沒有 code 子元素）。</summary>
+    private const string CodeScript = """
+        document.querySelectorAll('.content pre').forEach(function(pre){
+          var code=pre.querySelector('code');
+          if(!code){code=document.createElement('code');code.textContent=pre.textContent;pre.textContent='';pre.appendChild(code);}
+          try{window.hljs&&hljs.highlightElement(code);}catch(e){}
+          var b=document.createElement('button');b.type='button';b.className='copy';b.textContent='複製';
+          b.onclick=function(){var done=function(){b.textContent='已複製';setTimeout(function(){b.textContent='複製'},1500)};
+            if(navigator.clipboard){navigator.clipboard.writeText(code.textContent).then(done)}else{var r=document.createRange();r.selectNodeContents(code);var s=getSelection();s.removeAllRanges();s.addRange(r);document.execCommand('copy');s.removeAllRanges();done();}};
+          pre.appendChild(b);
+        });
+        """;
+
     private async Task<string> LayoutAsync(string title, string body, string? q, string? description = null)
     {
         var cats = await (from c in _db.Categories.AsNoTracking()
@@ -338,7 +368,7 @@ public class BlogPublicController : ControllerBase
         sb.Append("<!DOCTYPE html><html lang=\"zh-Hant\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
         sb.Append($"<title>{E(string.IsNullOrEmpty(title) ? site : title + " - " + site)}</title>");
         if (!string.IsNullOrWhiteSpace(description)) sb.Append($"<meta name=\"description\" content=\"{E(description.Length > 160 ? description[..160] : description)}\">");
-        sb.Append($"<link rel=\"alternate\" type=\"application/rss+xml\" title=\"{E(site)}\" href=\"{Base}/feed.xml\"><style>{Css}</style></head><body>");
+        sb.Append($"<link rel=\"alternate\" type=\"application/rss+xml\" title=\"{E(site)}\" href=\"{Base}/feed.xml\">{(body.Contains("<pre") ? "<link rel=\"stylesheet\" href=\"/blog/assets/hljs-light.css\">" : "")}<style>{Css}</style></head><body>");
         sb.Append($"<header><div class=\"wrap\"><a class=\"brand\" href=\"{Base}\">{E(site)}</a>");
         sb.Append($"<nav class=\"nav\"><a href=\"{Base}\">首頁</a><a href=\"{Base}/essays\">隨筆</a><a href=\"{Base}/guestbook\">留言板</a></nav>");
         sb.Append($"<form action=\"{Base}\" method=\"get\"><input name=\"q\" value=\"{E(q)}\" placeholder=\"搜尋文章\"></form></div></header>");
@@ -350,7 +380,10 @@ public class BlogPublicController : ControllerBase
                 $"<li><a href=\"{E(l.Url)}\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" title=\"{E(l.Description)}\">"
                 + (!string.IsNullOrEmpty(l.Logo) && MarkdownRenderer.IsSafe(l.Logo) ? $"<img src=\"{E(l.Logo)}\" alt=\"\" loading=\"lazy\"> " : "") + E(l.LinkName) + "</a></li>"))).Append("</ul>");
         sb.Append($"<h4>訂閱</h4><p><a href=\"{Base}/feed.xml\">RSS</a></p></aside></div>");
-        sb.Append($"<footer>© {DateTime.Now.Year} {E(site)}</footer></body></html>");
+        sb.Append($"<footer>© {DateTime.Now.Year} {E(site)}</footer>");
+        if (body.Contains("<pre"))                                                  // 有程式碼區塊才載入上色與複製按鈕
+            sb.Append("<script src=\"/blog/assets/highlight.min.js\"></script><script>" + CodeScript + "</script>");
+        sb.Append("</body></html>");
         return sb.ToString();
     }
 
@@ -375,6 +408,7 @@ public class BlogPublicController : ControllerBase
         .comment.reply{margin-left:28px;border-left:3px solid #eef0f2;padding-left:12px}.comment{border:0;padding:6px 0}.actions{display:flex;gap:14px;align-items:center;font-size:13px}
         .actions form{margin:0}.like{background:none;border:1px solid #d5d9de;border-radius:12px;padding:0 10px;cursor:pointer;color:#566573}.author{background:#2f6fed}
         .links{list-style:none;padding:0;margin:0}.links li{margin:4px 0}.links img{width:16px;height:16px;vertical-align:-3px;border-radius:3px}.files ul{padding-left:20px}
+        pre{position:relative;background:#f6f8fa;border-radius:6px;padding:12px 14px;overflow:auto;font-size:13.5px;line-height:1.5}pre code.hljs{background:none;padding:0}.copy{position:absolute;top:6px;right:6px;border:1px solid #d5d9de;background:#fff;border-radius:4px;font-size:12px;padding:1px 8px;cursor:pointer;opacity:.0;transition:opacity .15s}pre:hover .copy{opacity:1}
         .ql-align-center{text-align:center}.ql-align-right{text-align:right}.ql-align-justify{text-align:justify}
         .ql-indent-1{padding-left:3em}.ql-indent-2{padding-left:6em}.ql-indent-3{padding-left:9em}.ql-size-large{font-size:1.4em}.ql-size-huge{font-size:2em}.ql-size-small{font-size:.8em}
         footer{text-align:center;color:#98a2ad;padding:20px;font-size:13px}@media(max-width:760px){.layout{flex-direction:column}aside{width:100%}}

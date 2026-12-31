@@ -14,6 +14,7 @@
         </el-upload>
       </el-col>
       <el-col :span="1.5"><el-button type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete()" v-hasPermi="['blog:file:remove']">刪除</el-button></el-col>
+      <el-col :span="1.5"><el-button plain icon="Setting" @click="openStorage" v-hasPermi="['blog:file:config']">儲存設定</el-button></el-col>
     </el-row>
     <el-table v-loading="loading" :data="list" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
@@ -31,15 +32,48 @@
         </template>
       </el-table-column>
     </el-table>
+    <el-dialog title="檔案儲存設定" v-model="storageOpen" width="600px" append-to-body>
+      <el-alert type="info" :closable="false" show-icon class="mb8" title="新上傳的檔案會存到這裡；已經上傳的檔案留在原處。換儲存位置後，舊檔案仍可讀取，但刪除時無法從舊位置刪除。" />
+      <el-form :model="sf" label-width="120px">
+        <el-form-item label="存放位置">
+          <el-radio-group v-model="sf.provider"><el-radio-button value="local">本機</el-radio-button><el-radio-button value="ftp">FTP</el-radio-button><el-radio-button value="r2">Cloudflare R2</el-radio-button></el-radio-group>
+        </el-form-item>
+        <template v-if="sf.provider !== 'local'">
+          <el-form-item label="公開網址前綴"><el-input v-model="sf.publicBaseUrl" placeholder="https://img.example.com（檔案網址 = 前綴 + / + 路徑）" /></el-form-item>
+        </template>
+        <template v-if="sf.provider === 'ftp'">
+          <el-form-item label="主機"><el-input v-model="sf.ftpHost" /></el-form-item>
+          <el-form-item label="連接埠"><el-input-number v-model="sf.ftpPort" :min="1" :max="65535" /></el-form-item>
+          <el-form-item label="帳號"><el-input v-model="sf.ftpUser" /></el-form-item>
+          <el-form-item label="密碼"><el-input v-model="sf.ftpPassword" type="password" show-password placeholder="留空或 ****** = 沿用已儲存的密碼" /></el-form-item>
+          <el-form-item label="根資料夾"><el-input v-model="sf.ftpDir" placeholder="/public_html/blog" /></el-form-item>
+          <el-form-item label="使用 FTPS"><el-switch v-model="sf.ftpTls" /><span class="hint">建議開啟；關閉時帳號密碼以明文傳送</span></el-form-item>
+        </template>
+        <template v-if="sf.provider === 'r2'">
+          <el-form-item label="帳號 ID"><el-input v-model="sf.r2AccountId" placeholder="Cloudflare Account ID" /></el-form-item>
+          <el-form-item label="Access Key ID"><el-input v-model="sf.r2AccessKeyId" /></el-form-item>
+          <el-form-item label="Secret"><el-input v-model="sf.r2SecretAccessKey" type="password" show-password placeholder="留空或 ****** = 沿用已儲存的值" /></el-form-item>
+          <el-form-item label="Bucket"><el-input v-model="sf.r2Bucket" /></el-form-item>
+        </template>
+      </el-form>
+      <template #footer>
+        <el-button v-if="sf.provider !== 'local'" :loading="testing" @click="doTest">測試連線</el-button>
+        <el-button type="primary" @click="doSave">儲 存</el-button><el-button @click="storageOpen = false">取 消</el-button>
+      </template>
+    </el-dialog>
     <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" @pagination="getList" />
   </div>
 </template>
 
 <script setup name="BlogFile">
-import { listFile, delFile, blogUploadPath } from "@/api/custom/blog"
+import { listFile, delFile, blogUploadPath, getStorage, saveStorage, testStorage } from "@/api/custom/blog"
 import { getToken } from "@/utils/auth"
 const { proxy } = getCurrentInstance()
 const list = ref([]); const loading = ref(true); const ids = ref([]); const multiple = ref(true); const total = ref(0)
+const storageOpen = ref(false); const testing = ref(false); const sf = ref({ provider: "local" })
+function openStorage() { getStorage().then(r => { sf.value = r.data; storageOpen.value = true }) }
+function doSave() { saveStorage(sf.value).then(() => { proxy.$modal.msgSuccess("已儲存"); storageOpen.value = false }) }
+function doTest() { testing.value = true; testStorage(sf.value).then(r => proxy.$modal.msgSuccess(r.msg)).finally(() => testing.value = false) }
 const queryParams = ref({ pageNum: 1, pageSize: 10, fileName: undefined, type: undefined })
 const uploadAction = import.meta.env.VITE_APP_BASE_API + blogUploadPath
 const headers = { Authorization: "Bearer " + getToken() }
@@ -61,4 +95,5 @@ getList()
 
 <style scoped>
 .ext { color: #909399; font-size: 12px; }
+.hint { margin-left: 10px; color: #909399; font-size: 12px; }
 </style>

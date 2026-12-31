@@ -172,7 +172,8 @@ public class BlogFileAdminController : BlogAdminBase
     private readonly BlogDbContext _db;
     private readonly IConfiguration _config;
     private readonly IWebHostEnvironment _env;
-    public BlogFileAdminController(BlogDbContext db, IConfiguration config, IWebHostEnvironment env) { _db = db; _config = config; _env = env; }
+    private readonly BlogStorageService _storage;
+    public BlogFileAdminController(BlogDbContext db, IConfiguration config, IWebHostEnvironment env, BlogStorageService storage) { _db = db; _config = config; _env = env; _storage = storage; }
 
     public static string UploadRoot(IConfiguration config, IWebHostEnvironment env)
         => config["Upload:Root"] is { Length: > 0 } up ? Path.GetFullPath(up) : Path.Combine(env.ContentRootPath, "uploads");
@@ -202,16 +203,13 @@ public class BlogFileAdminController : BlogAdminBase
         if (!Allowed.Contains(ext)) throw new ServiceException("不支援的檔案類型（可上傳圖片、PDF、壓縮檔、Office 文件、文字、音訊與 mp4）");
 
         var tenantId = _db.CurrentTenantId;
-        var sub = Path.Combine("blog", tenantId.ToString(), DateTime.UtcNow.ToString("yyyyMM"));
-        var dir = Path.Combine(UploadRoot(_config, _env), sub);
-        Directory.CreateDirectory(dir);
-        var stored = Guid.NewGuid().ToString("N") + ext;                       // 檔名一律重新產生，不使用使用者提供的路徑
-        await using (var fs = global::System.IO.File.Create(Path.Combine(dir, stored))) await file.CopyToAsync(fs);
+        var key = $"blog/{tenantId}/{DateTime.UtcNow:yyyyMM}/{Guid.NewGuid():N}{ext}";           // 檔名一律重新產生，不使用使用者提供的路徑
+        await using var stream = file.OpenReadStream();
+        var (storage, objectKey, url) = await _storage.SaveAsync(stream, file.Length, key, file.ContentType, HttpContext.RequestAborted);
 
         var original = Path.GetFileName(file.FileName);
         if (original.Length > 200) original = original[^200..];
-        var url = "/profile/" + sub.Replace('\\', '/') + "/" + stored;
-        var row = new BlogFile { FileName = original, Ext = ext, Size = file.Length, Url = url, CreateBy = MyName };
+        var row = new BlogFile { FileName = original, Ext = ext, Size = file.Length, Url = url, Storage = storage, ObjectKey = objectKey, CreateBy = MyName };
         _db.Files.Add(row);
         await _db.SaveChangesAsync();
         return Ok(AjaxResult.Success("操作成功", new { row.FileId, row.FileName, row.Url, row.Ext, row.Size }));
@@ -224,20 +222,91 @@ public class BlogFileAdminController : BlogAdminBase
     {
         var list = ParseIds(ids);
         var rows = await _db.Files.Where(f => list.Contains(f.FileId)).ToListAsync();
-        var root = UploadRoot(_config, _env);
-        foreach (var f in rows) DeletePhysical(root, f.Url);
+        var leftover = 0;
+        foreach (var f in rows) if (!await _storage.DeleteAsync(f.Storage, f.ObjectKey ?? LegacyKey(f.Url))) leftover++;
         _db.Files.RemoveRange(rows);
+        await _db.SaveChangesAsync();
+        return Ok(leftover == 0 ? AjaxResult.Success() : AjaxResult.Success($"紀錄已刪除，但有 {leftover} 個檔案無法從儲存空間刪除（儲存設定已變更或連線失敗），請自行清理"));
+    }
+
+    private static string? LegacyKey(string url) => url.StartsWith("/profile/") ? url["/profile/".Length..] : null;
+
+}
+
+// ============================================================ 留言黑名單
+[Authorize]
+[ApiController]
+[Route("blogadmin/block")]
+public class BlogBlockAdminController : BlogAdminBase
+{
+    private readonly BlogDbContext _db;
+    public BlogBlockAdminController(BlogDbContext db) => _db = db;
+
+    public class BlockSave { public string Kind { get; set; } = "ip"; public string Value { get; set; } = ""; public string? Reason { get; set; } }
+
+    [RequirePermission("blog:comment:list")]
+    [HttpGet("list")]
+    public async Task<IActionResult> List([FromQuery] PageQuery page)
+    {
+        var query = _db.Blocks.AsNoTracking();
+        var total = await query.LongCountAsync();
+        return Rows(await query.OrderByDescending(b => b.BlockId).Skip(Skip(page)).Take(Take(page)).ToListAsync(), total);
+    }
+
+    [RequirePermission("blog:comment:edit")]
+    [Log(Title = "部落格黑名單", BusinessType = BusinessType.Insert)]
+    [HttpPost]
+    public async Task<IActionResult> Add([FromBody] BlockSave s)
+    {
+        s.Value = (s.Value ?? "").Trim();
+        if (s.Kind is not ("ip" or "nickname")) throw new ServiceException("類型只能是 ip 或 nickname");
+        if (s.Value.Length is 0 or > 100) throw new ServiceException("內容必填，最長 100 字");
+        if (s.Reason is { Length: > 200 }) throw new ServiceException("原因最長 200 字");
+        if (await _db.Blocks.AnyAsync(b => b.Kind == s.Kind && b.Value == s.Value)) throw new ServiceException("已經在黑名單裡了");
+        _db.Blocks.Add(new BlogBlock { Kind = s.Kind, Value = s.Value, Reason = s.Reason, CreateBy = MyName });
         await _db.SaveChangesAsync();
         return Ok(AjaxResult.Success());
     }
 
-    /// <summary>刪除實體檔案。路徑必須落在上傳資料夾之內（防止路徑穿越）。</summary>
-    public static void DeletePhysical(string root, string url)
+    [RequirePermission("blog:comment:edit")]
+    [Log(Title = "部落格黑名單", BusinessType = BusinessType.Delete)]
+    [HttpDelete("{ids}")]
+    public async Task<IActionResult> Remove(string ids)
     {
-        const string prefix = "/profile/";
-        if (!url.StartsWith(prefix)) return;
-        var full = Path.GetFullPath(Path.Combine(root, url[prefix.Length..].Replace('/', Path.DirectorySeparatorChar)));
-        if (!full.StartsWith(Path.GetFullPath(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return;
-        try { if (global::System.IO.File.Exists(full)) global::System.IO.File.Delete(full); } catch (IOException) { /* 檔案被占用就留著，資料庫紀錄仍會移除 */ }
+        var list = ParseIds(ids);
+        await _db.Blocks.Where(b => list.Contains(b.BlockId)).ExecuteDeleteAsync();
+        return Ok(AjaxResult.Success());
+    }
+}
+
+// ============================================================ 檔案儲存設定（每租戶）
+[Authorize]
+[ApiController]
+[Route("blogadmin/storage")]
+public class BlogStorageAdminController : BlogAdminBase
+{
+    private readonly BlogStorageService _storage;
+    public BlogStorageAdminController(BlogStorageService storage) => _storage = storage;
+
+    [RequirePermission("blog:file:config")]
+    [HttpGet]
+    public async Task<IActionResult> Get() => Ok(AjaxResult.Success("操作成功", (await _storage.GetConfigAsync()).Masked()));
+
+    [RequirePermission("blog:file:config")]
+    [Log(Title = "部落格檔案儲存設定", BusinessType = BusinessType.Update)]
+    [HttpPut]
+    public async Task<IActionResult> Save([FromBody] StorageConfig config)
+    {
+        await _storage.SaveConfigAsync(config, MyName);
+        return Ok(AjaxResult.Success());
+    }
+
+    /// <summary>用表單上目前填的設定（機密欄位維持遮蔽 = 用已儲存的值）上傳一個小檔再刪除，確認可用。</summary>
+    [RequirePermission("blog:file:config")]
+    [HttpPost("test")]
+    public async Task<IActionResult> Test([FromBody] StorageConfig config)
+    {
+        await _storage.TestAsync(config, HttpContext.RequestAborted);
+        return Ok(AjaxResult.Success("連線成功，可以上傳與刪除檔案"));
     }
 }

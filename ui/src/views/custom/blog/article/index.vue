@@ -39,7 +39,7 @@
     </el-table>
     <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" @pagination="getList" />
 
-    <el-dialog :title="title" v-model="open" width="1000px" top="4vh" append-to-body>
+    <el-dialog :title="title" v-model="open" width="1240px" top="4vh" append-to-body>
       <el-form ref="formRef" :model="form" :rules="rules" label-width="80px">
         <el-row :gutter="16">
           <el-col :span="16"><el-form-item label="標題" prop="title"><el-input v-model="form.title" maxlength="200" /></el-form-item></el-col>
@@ -66,13 +66,10 @@
             <template v-if="form.contentType === 'html'">
               <Editor v-if="open" v-model="form.content" :min-height="320" :action="uploadPath" :image-url="(res) => res.data.url" />
             </template>
-            <template v-else>
-              <el-radio-group v-model="mode" size="small" style="margin-bottom: 6px" @change="onMode">
-                <el-radio-button value="edit">編輯</el-radio-button><el-radio-button value="preview">預覽</el-radio-button>
-              </el-radio-group>
-              <el-input v-show="mode === 'edit'" v-model="form.content" type="textarea" :rows="16" placeholder="用 Markdown 撰寫：# 標題、**粗體**、[連結](https://…)、![圖片](網址)、``` 程式碼 ```" />
-              <div v-show="mode === 'preview'" class="preview" v-html="previewHtml" />
-            </template>
+            <div v-else class="split">
+              <el-input v-model="form.content" type="textarea" :rows="18" placeholder="用 Markdown 撰寫：# 標題、**粗體**、[連結](https://…)、![圖片](網址)、``` 程式碼 ```" />
+              <div class="preview" v-html="previewHtml" />
+            </div>
           </div>
         </el-form-item>
         <el-form-item label="附件">
@@ -99,7 +96,7 @@ import { getToken } from "@/utils/auth"
 const { proxy } = getCurrentInstance()
 const list = ref([]); const open = ref(false); const loading = ref(true); const ids = ref([])
 const single = ref(true); const multiple = ref(true); const total = ref(0); const title = ref("")
-const categories = ref([]); const tagList = ref([]); const mode = ref("edit"); const previewHtml = ref("")
+const categories = ref([]); const tagList = ref([]); const previewHtml = ref("")
 const uploadPath = blogUploadPath
 const uploadAction = import.meta.env.VITE_APP_BASE_API + blogUploadPath
 const headers = { Authorization: "Bearer " + getToken() }
@@ -116,9 +113,15 @@ function getList() { loading.value = true; listArticle(queryParams.value).then(r
 function handleQuery() { queryParams.value.pageNum = 1; getList() }
 function resetQuery() { proxy.resetForm("queryRef"); handleQuery() }
 function handleSelectionChange(sel) { ids.value = sel.map(i => i.articleId); single.value = sel.length != 1; multiple.value = !sel.length }
-function reset() { form.value = { articleId: undefined, title: "", summary: "", content: "", cover: "", categoryId: undefined, status: "0", pinned: false, allowComment: true, tagNames: [], contentType: "md", attachments: [] }; mode.value = "edit"; proxy.resetForm("formRef") }
+function reset() { form.value = { articleId: undefined, title: "", summary: "", content: "", cover: "", categoryId: undefined, status: "0", pinned: false, allowComment: true, tagNames: [], contentType: "md", attachments: [] }; previewHtml.value = ""; proxy.resetForm("formRef") }
 function loadOptions() { categoryOptions().then(r => categories.value = r.data); tagOptions().then(r => tagList.value = r.data) }
-function onMode(v) { if (v === "preview") previewArticle(form.value.content, "md").then(r => previewHtml.value = r.data) }
+// 分屏即時預覽：停止輸入 400ms 後向伺服器要渲染結果（與前台同一套規則，所見即前台所得）
+let timer = null
+watch(() => [form.value.content, form.value.contentType, open.value], () => {
+  clearTimeout(timer)
+  if (!open.value || form.value.contentType === "html") return
+  timer = setTimeout(() => previewArticle(form.value.content || "", "md").then(r => previewHtml.value = r.data), 400)
+}, { deep: false })
 function onTypeChange() { if (!form.value.articleId) form.value.content = "" }
 function onCoverUploaded(res) { if (res.code === 200) form.value.cover = res.data.url; else proxy.$modal.msgError(res.msg || "上傳失敗") }
 function onAttachUploaded(res) { if (res.code === 200) form.value.attachments.push({ name: res.data.fileName, url: res.data.url }); else proxy.$modal.msgError(res.msg || "上傳失敗") }
@@ -147,7 +150,8 @@ getList()
 .mr4 { margin-right: 4px; }
 .hint { margin-left: 10px; color: #909399; font-size: 12px; }
 .att { display: flex; justify-content: space-between; max-width: 480px; margin-bottom: 4px; }
-.preview { border: 1px solid #dcdfe6; border-radius: 4px; padding: 8px 16px; min-height: 320px; max-height: 420px; overflow: auto; }
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; width: 100%; }
+.preview { border: 1px solid #dcdfe6; border-radius: 4px; padding: 8px 16px; height: 392px; overflow: auto; }
 .preview :deep(img) { max-width: 100%; }
 .preview :deep(pre) { background: #f5f7fa; padding: 10px; overflow: auto; }
 </style>

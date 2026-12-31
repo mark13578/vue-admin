@@ -69,6 +69,8 @@ public class BlogComment
     [Column("email"), MaxLength(100)] public string? Email { get; set; }
     [Column("content"), MaxLength(1000)] public string Content { get; set; } = "";
     [Column("ip"), MaxLength(64)] public string? Ip { get; set; }
+    /// <summary>瀏覽器資訊（追查用）。</summary>
+    [Column("user_agent"), MaxLength(300)] public string? UserAgent { get; set; }
     /// <summary>0 待審核、1 已顯示。</summary>
     [Column("status"), MaxLength(1)] public string Status { get; set; } = "0";
     /// <summary>回覆哪一則（空值 = 頂層）。</summary>
@@ -114,4 +116,28 @@ public class BlogFile : BlogEntity
     [Column("ext"), MaxLength(16)] public string Ext { get; set; } = "";
     [Column("size")] public long Size { get; set; }
     [Column("url"), MaxLength(500)] public string Url { get; set; } = "";
+    /// <summary>存放位置：local、ftp、r2（刪除時要知道去哪裡刪）。</summary>
+    [Column("storage"), MaxLength(10)] public string Storage { get; set; } = "local";
+    /// <summary>在該儲存空間內的相對路徑。</summary>
+    [Column("object_key"), MaxLength(300)] public string? ObjectKey { get; set; }
+}
+
+/// <summary>留言黑名單：依 IP 或暱稱擋下留言。</summary>
+[Table("blog_block")]
+public class BlogBlock : BlogEntity
+{
+    [Key, Column("block_id")] public long BlockId { get; set; }
+    /// <summary>ip 或 nickname。</summary>
+    [Column("kind"), MaxLength(10)] public string Kind { get; set; } = "ip";
+    [Column("value"), MaxLength(100)] public string Value { get; set; } = "";
+    [Column("reason"), MaxLength(200)] public string? Reason { get; set; }
+}
+
+/// <summary>部落格的租戶設定（鍵值）。目前只有 storage：檔案存放位置。</summary>
+[Table("blog_setting")]
+public class BlogSetting : BlogEntity
+{
+    [Key, Column("setting_id")] public long SettingId { get; set; }
+    [Column("setting_key"), MaxLength(50)] public string Key { get; set; } = "";
+    [Column("setting_value"), MaxLength(4000)] public string Value { get; set; } = "{}";
 }

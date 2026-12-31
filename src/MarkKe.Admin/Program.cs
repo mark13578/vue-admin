@@ -34,6 +34,17 @@ var extensions = ExtensionLoader.Load(builder.Configuration, Console.WriteLine);
 extensions.Insert(0, ExtensionLoader.BuiltIn(new MarkKe.Notify.NotifyModule()));
 builder.Services.AddSingleton<IReadOnlyList<ExtensionInfo>>(extensions);
 
+// 反向代理（Nginx、負載平衡器）後面時，用轉送標頭還原使用者的真實 IP 與 https；
+// 只信任 ForwardedHeaders:KnownProxies 列出的代理位址（沒設定就只信任本機），否則任何人都能偽造 X-Forwarded-For。
+var forwardedEnabled = builder.Configuration.GetValue<bool>("ForwardedHeaders:Enabled");
+if (forwardedEnabled)
+    builder.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>(o =>
+    {
+        o.ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto;
+        foreach (var ip in builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? [])
+            if (global::System.Net.IPAddress.TryParse(ip, out var addr)) o.KnownProxies.Add(addr);
+    });
+
 var mvc = builder.Services.AddControllers();
 foreach (var ext in extensions.Where(e => e.Instance is not null))
 {
@@ -96,6 +107,7 @@ if (!seedOnly) await CachePing.VerifyAtStartupAsync(app.Services, app.Configurat
 var frontendIndex = app.Environment.WebRootPath is { Length: > 0 } webRoot ? Path.Combine(webRoot, "index.html") : null;
 var hostFrontend = frontendIndex is not null && File.Exists(frontendIndex);
 if (hostFrontend) app.UsePathBase("/prod-api");
+if (forwardedEnabled) app.UseForwardedHeaders();
 
 app.UseSwagger();
 // 前端「系統介面」頁嵌入 /swagger-ui/index.html；使用相對路徑讓經由 /dev-api 代理時也能取得 swagger.json

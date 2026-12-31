@@ -41,3 +41,11 @@ export const listFile = (query) => request({ url: '/blogadmin/file/list', method
 export const delFile = (ids) => request({ url: '/blogadmin/file/' + ids, method: 'delete' })
 /** 上傳網址與表頭，給 el-upload 與富文本編輯器共用 */
 export const blogUploadPath = '/blogadmin/file/upload'
+
+export const listBlock = (query) => request({ url: '/blogadmin/block/list', method: 'get', params: query })
+export const addBlock = (data) => request({ url: '/blogadmin/block', method: 'post', data })
+export const delBlock = (ids) => request({ url: '/blogadmin/block/' + ids, method: 'delete' })
+
+export const getStorage = () => request({ url: '/blogadmin/storage', method: 'get' })
+export const saveStorage = (data) => request({ url: '/blogadmin/storage', method: 'put', data })
+export const testStorage = (data) => request({ url: '/blogadmin/storage/test', method: 'post', data })

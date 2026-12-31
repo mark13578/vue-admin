@@ -19,6 +19,8 @@ public class BlogDbContext : DbContext
     public DbSet<BlogEssay> Essays => Set<BlogEssay>();
     public DbSet<BlogLink> Links => Set<BlogLink>();
     public DbSet<BlogFile> Files => Set<BlogFile>();
+    public DbSet<BlogBlock> Blocks => Set<BlogBlock>();
+    public DbSet<BlogSetting> Settings => Set<BlogSetting>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -30,6 +32,8 @@ public class BlogDbContext : DbContext
         b.Entity<BlogEssay>().HasQueryFilter(x => x.TenantId == CurrentTenantId);
         b.Entity<BlogLink>().HasQueryFilter(x => x.TenantId == CurrentTenantId);
         b.Entity<BlogFile>().HasQueryFilter(x => x.TenantId == CurrentTenantId);
+        b.Entity<BlogBlock>().HasQueryFilter(x => x.TenantId == CurrentTenantId);
+        b.Entity<BlogSetting>().HasQueryFilter(x => x.TenantId == CurrentTenantId);
         b.Entity<BlogEssay>().HasIndex(x => new { x.TenantId, x.Status, x.PublishTime });
         b.Entity<BlogArticleTag>().HasKey(x => new { x.ArticleId, x.TagId });
         b.Entity<BlogArticle>().HasIndex(x => new { x.TenantId, x.Status, x.PublishTime });

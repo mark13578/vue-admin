@@ -22,6 +22,12 @@
 
 ## 2026-12-31
 
+### 部落格：編輯體驗、追蹤與檔案儲存
+- Markdown 後台改左右分屏即時預覽；前台程式碼區塊語法上色（內嵌 highlight.js，離線可用）與複製按鈕。
+- 留言記錄 IP 與瀏覽器資訊；留言黑名單（IP／暱稱）；個資保留期限（`Blog:CommentRetentionDays`）。
+- 核心新增選用的轉送標頭支援（`ForwardedHeaders:Enabled`、`KnownProxies`），反向代理後面也能取得真實 IP。
+- 檔案儲存可選本機／FTP／Cloudflare R2（每租戶設定，含測試連線）。FTP 未對真實伺服器驗證。
+
 ### 擴充模組資料表自動補齊
 - `ExtensionTables.EnsureCreatedAsync` 改為依 EF 模型比對資料庫：缺少的資料表建立、既有資料表缺少的欄位新增（必填欄位以型別預設值填入既有資料）；不再因「只存在一部分資料表」而丟例外。只做新增，不刪除／改名／改型別。新增 `SyncSchemaAsync` 回傳實際執行的語句。有自動測試（舊版資料庫升級、資料保留、重複執行無差異）；僅 SQLite 實測。
 

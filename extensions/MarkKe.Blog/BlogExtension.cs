@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,6 +18,9 @@ public class BlogExtension : IMarkKeExtension
         services.AddDbContext<BlogDbContext>(o => o.UseMarkKeDatabase(configuration));
         services.AddSingleton(new PublicPathPrefix("/blog"));          // 前台頁面 /blog/... 不交給後台前端
         services.AddScoped<ITenantDataCleaner, BlogTenantCleaner>();
+        services.AddHostedService<CommentRetentionService>();
+        services.AddHttpClient("blog-r2");
+        services.AddScoped<BlogStorageService>();
     }
 
     public async Task InitializeAsync(IServiceProvider services, CancellationToken ct)
@@ -37,7 +41,7 @@ public class BlogExtension : IMarkKeExtension
                     Page("隨筆管理", "essay", "blog:essay:list", "edit", 4, ("隨筆新增", "blog:essay:add"), ("隨筆修改", "blog:essay:edit"), ("隨筆刪除", "blog:essay:remove")),
                     Page("留言管理", "comment", "blog:comment:list", "message", 5, ("留言審核與回覆", "blog:comment:edit"), ("留言刪除", "blog:comment:remove")),
                     Page("友情連結", "link", "blog:link:list", "link", 6, ("連結新增", "blog:link:add"), ("連結修改", "blog:link:edit"), ("連結刪除", "blog:link:remove")),
-                    Page("檔案管理", "file", "blog:file:list", "upload", 7, ("檔案上傳", "blog:file:add"), ("檔案刪除", "blog:file:remove")),
+                    Page("檔案管理", "file", "blog:file:list", "upload", 7, ("檔案上傳", "blog:file:add"), ("檔案刪除", "blog:file:remove"), ("儲存設定", "blog:file:config")),
                 ]
             }
         ], ct);
@@ -67,9 +71,42 @@ public class BlogTenantCleaner : ITenantDataCleaner
         await _db.Categories.IgnoreQueryFilters().Where(x => x.TenantId == tenantId).ExecuteDeleteAsync(ct);
         await _db.Essays.IgnoreQueryFilters().Where(x => x.TenantId == tenantId).ExecuteDeleteAsync(ct);
         await _db.Links.IgnoreQueryFilters().Where(x => x.TenantId == tenantId).ExecuteDeleteAsync(ct);
+        await _db.Settings.IgnoreQueryFilters().Where(x => x.TenantId == tenantId).ExecuteDeleteAsync(ct);
+        await _db.Blocks.IgnoreQueryFilters().Where(x => x.TenantId == tenantId).ExecuteDeleteAsync(ct);
         await _db.Files.IgnoreQueryFilters().Where(x => x.TenantId == tenantId).ExecuteDeleteAsync(ct);
         // 實體檔案（上傳資料夾下 blog/<租戶編號>）
         var dir = Path.Combine(BlogFileAdminController.UploadRoot(_config, _env), "blog", tenantId.ToString());
         try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch (IOException) { /* 被占用就留著，不影響刪除租戶 */ }
+    }
+}
+
+/// <summary>
+/// 留言的個資保留期限：設定 <c>Blog:CommentRetentionDays</c>（天，預設 0 = 不清除）後，超過天數的留言會清掉 IP 與瀏覽器資訊（留言本身保留）。
+/// 啟動時與之後每 6 小時檢查一次，涵蓋所有租戶。
+/// </summary>
+public sealed class CommentRetentionService : BackgroundService
+{
+    private readonly IServiceProvider _sp;
+    private readonly IConfiguration _config;
+    public CommentRetentionService(IServiceProvider sp, IConfiguration config) { _sp = sp; _config = config; }
+
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try { await PurgeAsync(ct); } catch (Exception) when (!ct.IsCancellationRequested) { /* 下一輪再試；資料庫尚未就緒等情況不影響網站 */ }
+            try { await Task.Delay(TimeSpan.FromHours(6), ct); } catch (OperationCanceledException) { }
+        }
+    }
+
+    public async Task<int> PurgeAsync(CancellationToken ct)
+    {
+        var days = _config.GetValue("Blog:CommentRetentionDays", 0);
+        if (days <= 0) return 0;
+        var cutoff = DateTime.UtcNow.AddDays(-days);
+        using var scope = _sp.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlogDbContext>();
+        return await db.Comments.IgnoreQueryFilters().Where(c => c.CreateTime < cutoff && (c.Ip != null || c.UserAgent != null))
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.Ip, (string?)null).SetProperty(c => c.UserAgent, (string?)null), ct);
     }
 }

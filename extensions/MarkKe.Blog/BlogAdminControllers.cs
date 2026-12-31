@@ -324,7 +324,7 @@ public class BlogCommentAdminController : BlogAdminBase
         var query = from c in _db.Comments.AsNoTracking()
                     join a in _db.Articles on c.ArticleId equals a.ArticleId into aj
                     from a in aj.DefaultIfEmpty()
-                    select new { c.CommentId, c.ArticleId, ArticleTitle = c.ArticleId == 0 ? "（留言板）" : a == null ? "" : a.Title, c.Nickname, c.Email, c.Content, c.Ip, c.Status, c.ParentId, c.LikeNum, c.IsAuthor, c.CreateTime };
+                    select new { c.CommentId, c.ArticleId, ArticleTitle = c.ArticleId == 0 ? "（留言板）" : a == null ? "" : a.Title, c.Nickname, c.Email, c.Content, c.Ip, c.UserAgent, c.Status, c.ParentId, c.LikeNum, c.IsAuthor, c.CreateTime };
         if (!string.IsNullOrWhiteSpace(q.Status)) query = query.Where(x => x.Status == q.Status);
         if (q.ArticleId is not null) query = query.Where(x => x.ArticleId == q.ArticleId);
         if (q.Scope == "board") query = query.Where(x => x.ArticleId == 0);

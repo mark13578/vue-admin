@@ -475,4 +475,164 @@ public class BlogTests : IClassFixture<ApiFactory>, IDisposable
         Assert.Equal(1, back.GetProperty("attachments").GetArrayLength());
         Assert.Contains("/profile/blog/cat.png", await web.GetStringAsync($"/blog/default?category={catId}"));
     }
+
+    // ------------------------------------------------------------------------------------------ IP 追蹤、黑名單、保留期限、檔案儲存
+    [Fact]
+    public void SigV4_matches_the_official_AWS_example()
+    {
+        // AWS S3 文件「Signature Calculations for the Authorization Header」的 GET Object 範例
+        var headers = new SortedDictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["host"] = "examplebucket.s3.amazonaws.com", ["range"] = "bytes=0-9",
+            ["x-amz-content-sha256"] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", ["x-amz-date"] = "20130524T000000Z"
+        };
+        var auth = MarkKe.Blog.SigV4.Authorization("GET", "/test.txt", headers, headers["x-amz-content-sha256"], "AKIAIOSFODNN7EXAMPLE",
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "us-east-1", "s3", new DateTime(2013, 5, 24, 0, 0, 0, DateTimeKind.Utc));
+        Assert.Equal("AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, "
+                     + "Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41", auth);
+    }
+
+    [Fact]
+    public async Task Comments_record_ip_and_user_agent_and_blocked_visitors_cannot_comment()
+    {
+        var app = App();
+        var admin = await LoginAsync(app);
+        var web = app.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        web.DefaultRequestHeaders.UserAgent.ParseAdd("TestBrowser/1.0");
+        var id = await NewArticle(admin, "追蹤用", "x");
+        Task<HttpResponseMessage> Say(string nick) => web.PostAsync($"/blog/default/post/{id}/comment", new FormUrlEncodedContent(new Dictionary<string, string> { ["nickname"] = nick, ["content"] = "內容" }));
+
+        Assert.Contains("msg=pending", (await Say("甲")).Headers.Location!.ToString());
+        var row = (await J(await admin.GetAsync($"/blogadmin/comment/list?articleId={id}"))).GetProperty("rows")[0];
+        Assert.Contains("TestBrowser/1.0", row.GetProperty("userAgent").GetString());
+        var ip = row.GetProperty("ip").GetString()!;
+        Assert.False(string.IsNullOrEmpty(ip));
+
+        // 封鎖暱稱與 IP
+        Assert.Equal(200, Code(await J(await admin.PostAsJsonAsync("/blogadmin/block", new { kind = "nickname", value = "壞人", reason = "廣告" }))));
+        Assert.Equal(500, Code(await J(await admin.PostAsJsonAsync("/blogadmin/block", new { kind = "nickname", value = "壞人" }))));      // 重複
+        Assert.Equal(500, Code(await J(await admin.PostAsJsonAsync("/blogadmin/block", new { kind = "x", value = "y" }))));
+        Assert.Contains("msg=blocked", (await Say("壞人")).Headers.Location!.ToString());
+        Assert.Contains("msg=pending", (await Say("好人")).Headers.Location!.ToString());
+        Assert.Equal(200, Code(await J(await admin.PostAsJsonAsync("/blogadmin/block", new { kind = "ip", value = ip }))));
+        Assert.Contains("msg=blocked", (await Say("好人2")).Headers.Location!.ToString());          // 同一個 IP 全擋
+        var blocks = (await J(await admin.GetAsync("/blogadmin/block/list"))).GetProperty("rows");
+        Assert.Equal(2, blocks.GetArrayLength());
+        foreach (var b in blocks.EnumerateArray()) Assert.Equal(200, Code(await J(await admin.DeleteAsync("/blogadmin/block/" + b.GetProperty("blockId").GetInt64()))));
+        Assert.Contains("msg=pending", (await Say("好人3")).Headers.Location!.ToString());          // 解除後可以留言
+    }
+
+    [Fact]
+    public async Task Retention_clears_ip_and_user_agent_of_old_comments_but_keeps_the_comment()
+    {
+        var app = App(b => b.UseSetting("Blog:CommentRetentionDays", "30"));
+        var admin = await LoginAsync(app);
+        var web = app.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var id = await NewArticle(admin, "保留期限", "x");
+        foreach (var n in new[] { "舊留言", "新留言" })
+            await web.PostAsync($"/blog/default/post/{id}/comment", new FormUrlEncodedContent(new Dictionary<string, string> { ["nickname"] = n, ["content"] = n }));
+
+        using (var scope = app.Services.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<MarkKeDbContext>().Database.ExecuteSqlRawAsync("UPDATE blog_comment SET create_time = '2020-01-01 00:00:00' WHERE nickname = '舊留言'");
+
+        var svc = app.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().Single(s => s.GetType().Name == "CommentRetentionService");
+        var purged = await (Task<int>)svc.GetType().GetMethod("PurgeAsync")!.Invoke(svc, [CancellationToken.None])!;
+        Assert.True(purged >= 1);
+
+        var rows = (await J(await admin.GetAsync($"/blogadmin/comment/list?articleId={id}"))).GetProperty("rows").EnumerateArray().ToList();
+        var old = rows.Single(r => r.GetProperty("nickname").GetString() == "舊留言");
+        var fresh = rows.Single(r => r.GetProperty("nickname").GetString() == "新留言");
+        Assert.False(old.TryGetProperty("ip", out var oldIp) && oldIp.ValueKind != JsonValueKind.Null);           // 空值的欄位不會出現在 JSON
+        Assert.False(old.TryGetProperty("userAgent", out var oldUa) && oldUa.ValueKind != JsonValueKind.Null);
+        Assert.True(fresh.TryGetProperty("ip", out var freshIp) && freshIp.ValueKind == JsonValueKind.String);
+    }
+
+    private sealed class FakeR2 : HttpMessageHandler
+    {
+        public List<(HttpMethod Method, string Path, string? Auth, string? Sha, long Length)> Calls { get; } = new();
+        public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct)
+        {
+            var body = r.Content is null ? [] : await r.Content.ReadAsByteArrayAsync(ct);
+            Calls.Add((r.Method, r.RequestUri!.AbsoluteUri, r.Headers.Authorization?.ToString() ?? r.Headers.GetValues("Authorization").FirstOrDefault(), r.Headers.GetValues("x-amz-content-sha256").FirstOrDefault(), body.Length));
+            return new HttpResponseMessage(Status) { Content = new StringContent(Status == HttpStatusCode.OK ? "" : "<Error>denied</Error>") };
+        }
+    }
+
+    [Fact]
+    public async Task File_storage_can_switch_to_cloudflare_r2_with_masked_secret_and_remote_delete()
+    {
+        var fake = new FakeR2();
+        var app = App(b => b.ConfigureServices(s => s.AddHttpClient("blog-r2").ConfigurePrimaryHttpMessageHandler(() => fake)));
+        var admin = await LoginAsync(app);
+        static MultipartFormDataContent Form(string name, byte[] bytes) { var c = new MultipartFormDataContent(); c.Add(new ByteArrayContent(bytes), "file", name); return c; }
+
+        // 預設本機；設定驗證
+        Assert.Equal("local", (await J(await admin.GetAsync("/blogadmin/storage"))).GetProperty("data").GetProperty("provider").GetString());
+        Assert.Equal(500, Code(await J(await admin.PutAsJsonAsync("/blogadmin/storage", new { provider = "nas" }))));
+        Assert.Equal(500, Code(await J(await admin.PutAsJsonAsync("/blogadmin/storage", new { provider = "r2", r2AccountId = "acc" }))));           // 缺欄位
+        Assert.Equal(500, Code(await J(await admin.PutAsJsonAsync("/blogadmin/storage", new { provider = "ftp", publicBaseUrl = "https://x.com", ftpHost = "h", ftpUser = "u", ftpPassword = "p", ftpDir = "/a/../b" }))));
+        Assert.Equal(500, Code(await J(await admin.PutAsJsonAsync("/blogadmin/storage", new { provider = "r2", publicBaseUrl = "ftp://x", r2AccountId = "a", r2AccessKeyId = "k", r2SecretAccessKey = "s", r2Bucket = "b" }))));
+
+        var cfg = new { provider = "r2", publicBaseUrl = "https://img.example.com/", r2AccountId = "acc123", r2AccessKeyId = "AKID", r2SecretAccessKey = "TOP-SECRET", r2Bucket = "my-bucket" };
+        Assert.Equal(200, Code(await J(await admin.PostAsJsonAsync("/blogadmin/storage/test", cfg))));
+        Assert.Contains(fake.Calls, c => c.Method == HttpMethod.Put && c.Path.StartsWith("https://acc123.r2.cloudflarestorage.com/my-bucket/blog/_test/"));
+        Assert.Contains(fake.Calls, c => c.Method == HttpMethod.Delete);
+        Assert.Equal(200, Code(await J(await admin.PutAsJsonAsync("/blogadmin/storage", cfg))));
+
+        // 機密欄位回傳時遮蔽；用遮蔽值再儲存不會覆蓋原值
+        var shown = (await J(await admin.GetAsync("/blogadmin/storage"))).GetProperty("data");
+        Assert.Equal("******", shown.GetProperty("r2SecretAccessKey").GetString());
+        Assert.DoesNotContain("TOP-SECRET", await admin.GetStringAsync("/blogadmin/storage"));
+        Assert.Equal(200, Code(await J(await admin.PutAsJsonAsync("/blogadmin/storage", new { provider = "r2", publicBaseUrl = "https://img.example.com/", r2AccountId = "acc123", r2AccessKeyId = "AKID", r2SecretAccessKey = "******", r2Bucket = "my-bucket" }))));
+
+        // 上傳：檔案送到 R2，網址是公開前綴 + 路徑，簽章標頭存在
+        fake.Calls.Clear();
+        var up = await J(await admin.PostAsync("/blogadmin/file/upload", Form("圖.png", new byte[] { 1, 2, 3 })));
+        Assert.Equal(200, Code(up));
+        var url = up.GetProperty("data").GetProperty("url").GetString()!;
+        Assert.StartsWith("https://img.example.com/blog/", url);
+        var put = Assert.Single(fake.Calls);
+        Assert.Equal(HttpMethod.Put, put.Method); Assert.Equal(3, put.Length);
+        Assert.StartsWith("AWS4-HMAC-SHA256 Credential=AKID/", put.Auth);
+        Assert.EndsWith(url["https://img.example.com".Length..], put.Path);
+
+        // 刪除：連 R2 上的檔案一起刪
+        var fileId = (await J(await admin.GetAsync("/blogadmin/file/list"))).GetProperty("rows")[0].GetProperty("fileId").GetInt64();
+        fake.Calls.Clear();
+        Assert.Equal(200, Code(await J(await admin.DeleteAsync("/blogadmin/file/" + fileId))));
+        Assert.Contains(fake.Calls, c => c.Method == HttpMethod.Delete && c.Path.EndsWith(url["https://img.example.com".Length..]));
+
+        // R2 回拒絕：上傳失敗，且不留下紀錄
+        fake.Status = HttpStatusCode.Forbidden;
+        var denied = await J(await admin.PostAsync("/blogadmin/file/upload", Form("a.png", new byte[] { 1 })));
+        Assert.Equal(500, Code(denied)); Assert.Contains("403", denied.GetProperty("msg").GetString());
+        Assert.Equal(0, (await J(await admin.GetAsync("/blogadmin/file/list"))).GetProperty("total").GetInt32());
+
+        // 切回本機後可正常上傳
+        Assert.Equal(200, Code(await J(await admin.PutAsJsonAsync("/blogadmin/storage", new { provider = "local" }))));
+        Assert.StartsWith("/profile/blog/", (await J(await admin.PostAsync("/blogadmin/file/upload", Form("b.png", new byte[] { 1 })))).GetProperty("data").GetProperty("url").GetString());
+    }
+
+    [Fact]
+    public async Task Code_blocks_load_the_bundled_highlighter_only_when_needed()
+    {
+        var app = App();
+        var admin = await LoginAsync(app);
+        var web = app.CreateClient();
+        var withCode = await NewArticle(admin, "有程式碼", "```csharp\nvar x = 1;\n```");
+        var without = await NewArticle(admin, "沒程式碼", "只有文字");
+        var page = await web.GetStringAsync($"/blog/default/post/{withCode}");
+        Assert.Contains("/blog/assets/highlight.min.js", page); Assert.Contains("/blog/assets/hljs-light.css", page);
+        Assert.Contains("class=\"copy\"", page.Replace("className='copy'", "class=\"copy\"").Replace("b.className='copy'", "class=\"copy\""));
+        Assert.DoesNotContain("highlight.min.js", await web.GetStringAsync($"/blog/default/post/{without}"));
+
+        var js = await web.GetAsync("/blog/assets/highlight.min.js");
+        Assert.Equal(HttpStatusCode.OK, js.StatusCode);
+        Assert.StartsWith("text/javascript", js.Content.Headers.ContentType!.ToString());
+        Assert.True((await js.Content.ReadAsByteArrayAsync()).Length > 50_000);
+        Assert.Equal(HttpStatusCode.OK, (await web.GetAsync("/blog/assets/hljs-light.css")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await web.GetAsync("/blog/assets/..%2fsecret.txt")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await web.GetAsync("/blog/assets/other.js")).StatusCode);
+    }
 }

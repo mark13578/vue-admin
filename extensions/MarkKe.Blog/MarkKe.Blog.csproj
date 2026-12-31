@@ -8,7 +8,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="assets\*" LogicalName="assets/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="FluentFTP" Version="55.1.0" />
     <PackageReference Include="HtmlSanitizer" Version="11.0.113" />
     <PackageReference Include="Markdig" Version="0.41.3" />
   </ItemGroup>
@@ -24,7 +29,7 @@
   <Target Name="PackageExtension" AfterTargets="Build">
     <ItemGroup>
       <!-- 本模組自己的相依套件（核心已有的不重複放） -->
-      <ModuleDependencyDll Include="@(ResolvedCompileFileDefinitions)" Condition="'%(NuGetPackageId)' == 'Markdig' Or '%(NuGetPackageId)' == 'HtmlSanitizer' Or '%(NuGetPackageId)' == 'AngleSharp' Or '%(NuGetPackageId)' == 'AngleSharp.Css'" />
+      <ModuleDependencyDll Include="@(ResolvedCompileFileDefinitions)" Condition="'%(NuGetPackageId)' == 'Markdig' Or '%(NuGetPackageId)' == 'HtmlSanitizer' Or '%(NuGetPackageId)' == 'AngleSharp' Or '%(NuGetPackageId)' == 'AngleSharp.Css' Or '%(NuGetPackageId)' == 'FluentFTP'" />
     </ItemGroup>
     <Copy SourceFiles="$(OutDir)MarkKe.Blog.dll;@(ModuleDependencyDll)" DestinationFolder="$(OutDir)package\MarkKe.Blog" />
   </Target>

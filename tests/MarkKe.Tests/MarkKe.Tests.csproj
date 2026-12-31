@@ -42,4 +42,8 @@
     <Copy SourceFiles="@(BlogFiles)" DestinationFolder="$(OutDir)ext-blog\MarkKe.Blog" />
   </Target>
 
+  <ItemGroup>
+    <!-- 簽章演算法沒有外部相依，直接編進測試專案，用 AWS 官方範例向量驗證 -->
+    <Compile Include="..\..\extensions\MarkKe.Blog\SigV4.cs" Link="SigV4.cs" />
+  </ItemGroup>
 </Project>
