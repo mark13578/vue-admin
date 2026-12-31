@@ -59,6 +59,7 @@ class WfPalette {
     const mk = (type, className, title) => { const go = e => this._c.start(e, this._f.createShape({ type })); return { group: 'wf', className, title, action: { dragstart: go, click: go } } }
     return {
       'wf-approval': mk('bpmn:UserTask', 'bpmn-icon-user-task', '簽核節點'),
+      'wf-sub': mk('bpmn:CallActivity', 'bpmn-icon-call-activity', '子流程（呼叫另一個流程）'),
       'wf-xor': mk('bpmn:ExclusiveGateway', 'bpmn-icon-gateway-xor', '條件分支'),
       'wf-par': mk('bpmn:ParallelGateway', 'bpmn-icon-gateway-parallel', '並簽（分流／匯合）'),
       'wf-start': mk('bpmn:StartEvent', 'bpmn-icon-start-event-none', '開始'),
@@ -88,7 +89,7 @@ const WfModule = {
   contextPadProvider: ['type', WfContextPad]
 }
 
-const typeText = t => ({ start: '開始節點', end: '結束節點', approval: '簽核節點', exclusive: '條件分支', parallelSplit: '並簽分流', parallelJoin: '並簽匯合' }[t] || t)
+const typeText = t => ({ start: '開始節點', end: '結束節點', approval: '簽核節點', subprocess: '子流程', exclusive: '條件分支', parallelSplit: '並簽分流', parallelJoin: '並簽匯合' }[t] || t)
 const nameOf = id => model.value.nodes.find(n => n.id === id)?.name || id
 const fromExclusive = computed(() => model.value.nodes.find(n => n.id === sel.edge?.from)?.type === 'exclusive')
 

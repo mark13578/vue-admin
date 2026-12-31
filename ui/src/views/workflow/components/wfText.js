@@ -7,7 +7,7 @@ export const TASK_STATUS = {
 }
 export const ACTION_TEXT = {
   start: '起單', approve: '同意', returnPrevious: '退回上一關', returnInitiator: '退回起單人', reject: '否決', transfer: '轉交', addSign: '加簽',
-  resubmit: '重新送出', skip: '自動略過', approved: '核准結案', rejected: '否決結案', withdrawn: '撤回', pause: '暫停', resume: '恢復', returned: '退回'
+  resubmit: '重新送出', skip: '自動略過', subStart: '起子單', subApproved: '子單核准', subRejected: '子單未通過', autoSkip: '逾時略過', approved: '核准結案', rejected: '否決結案', withdrawn: '撤回', pause: '暫停', resume: '恢復', returned: '退回'
 }
 export const KIND_TEXT = { normal: '', addsign: '（加簽）', resubmit: '（重新送出）' }
 export const statusTag = s => INSTANCE_STATUS[s] || { text: s, type: 'info' }

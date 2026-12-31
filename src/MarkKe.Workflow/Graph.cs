@@ -16,6 +16,10 @@ public static class WfNodeTypes
     public const string ParallelSplit = "parallelSplit";
     /// <summary>並簽匯合：等所有進線都到齊才往下。</summary>
     public const string ParallelJoin = "parallelJoin";
+    /// <summary>子流程：用另一個已發布的流程開一張獨立的子單據，等它結束；同意就往下走，否決／撤回依 <see cref="WfNode.SubOnReject"/> 處理。</summary>
+    public const string SubProcess = "subprocess";
+    /// <summary>子流程最多可以巢狀幾層（主單 → 子單 → 孫單 …）。</summary>
+    public const int MaxSubDepth = 3;
 }
 
 /// <summary>簽核人來源。</summary>
@@ -88,6 +92,14 @@ public sealed class WfNode
     public int TimeoutHours { get; set; }
     /// <summary>逾時後除了通知，還要自動做什麼：notify 只通知、approve 自動同意、returnInitiator 退回起單人、reject 否決、escalate 轉給簽核人的上級主管。</summary>
     public string TimeoutAction { get; set; } = "notify";
+
+    // ---- 以下只對子流程節點有意義 ----
+    /// <summary>要呼叫的流程代碼（起子單時使用當時已發布的最新版本）。</summary>
+    public string? SubDefinitionCode { get; set; }
+    /// <summary>子單被否決或撤回時主單怎麼辦：reject = 主單也否決（預設）、return = 主單退回起單人。</summary>
+    public string SubOnReject { get; set; } = "reject";
+    /// <summary>子單同意後，是否把子單的表單資料帶回主單（同名欄位以子單為準）；預設不帶回。</summary>
+    public bool SubCopyBack { get; set; }
 
     /// <summary>這一關的表單欄位權限（綁定這個流程的自訂表單）。沒列出的欄位 = 唯讀。</summary>
     public List<WfFieldPerm> FieldPerms { get; set; } = new();
@@ -188,6 +200,12 @@ public sealed class WfGraph
                     if (n.TimeoutHours < 0) errs.Add($"簽核節點 {Label(n)} 的逾時時數不能是負數");
                     if (n.TimeoutAction is not ("notify" or "approve" or "returnInitiator" or "reject" or "escalate")) errs.Add($"簽核節點 {Label(n)} 的逾時處理方式不正確");
                     if (n.TimeoutAction != "notify" && n.TimeoutHours <= 0) errs.Add($"簽核節點 {Label(n)} 設定了逾時自動處理，請同時設定逾時時數");
+                    break;
+                case WfNodeTypes.SubProcess:
+                    if (outs.Count != 1) errs.Add($"子流程 {Label(n)} 必須有一條出線");
+                    if (ins == 0) errs.Add($"子流程 {Label(n)} 沒有進線");
+                    if (string.IsNullOrWhiteSpace(n.SubDefinitionCode)) errs.Add($"子流程 {Label(n)} 沒有選擇要呼叫的流程");
+                    if (n.SubOnReject is not ("reject" or "return")) errs.Add($"子流程 {Label(n)} 的否決處理只能是 reject 或 return");
                     break;
                 case WfNodeTypes.Exclusive:
                     if (ins == 0) errs.Add($"條件分支 {Label(n)} 沒有進線");

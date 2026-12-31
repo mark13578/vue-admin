@@ -34,6 +34,7 @@ public class WorkflowDbContext : DbContext
         b.Entity<WfDefinition>().HasIndex(x => new { x.TenantId, x.Code, x.Version }).IsUnique();
         b.Entity<WfInstance>().HasIndex(x => new { x.TenantId, x.InitiatorId });
         b.Entity<WfInstance>().HasIndex(x => new { x.TenantId, x.BusinessKey });
+        b.Entity<WfInstance>().HasIndex(x => x.ParentInstanceId);
         b.Entity<WfNodeInst>().HasIndex(x => new { x.InstanceId, x.Status });
         b.Entity<WfTask>().HasIndex(x => new { x.TenantId, x.AssigneeId, x.Status });
         b.Entity<WfTask>().HasIndex(x => x.InstanceId);

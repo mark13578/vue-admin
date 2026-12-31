@@ -802,6 +802,180 @@ public class WorkflowTests : IClassFixture<ApiFactory>, IDisposable
         Assert.Equal(JsonValueKind.Object, detail.GetProperty("signatures").ValueKind);
     }
 
+    // ---------------------------------------------------------------- 子流程
+    private static WfNode Sub(string id, string code, string onReject = "reject", bool copyBack = false)
+        => new() { Id = id, Type = WfNodeTypes.SubProcess, Name = id, SubDefinitionCode = code, SubOnReject = onReject, SubCopyBack = copyBack };
+
+    private static Task<List<WfInstance>> Children(Ctx c, long parentId) => InScope(c, sp => sp.GetRequiredService<WorkflowDbContext>().Instances.AsNoTracking().Where(i => i.ParentInstanceId == parentId).OrderBy(i => i.InstanceId).ToListAsync());
+
+    [Fact]
+    public async Task A_subprocess_runs_as_its_own_instance_and_approval_lets_the_parent_continue()
+    {
+        var c = NewCtx();
+        var init = await NewUser(c, "子流程起單", 103); var subBoss = await NewUser(c, "子流程簽核", 103); var last = await NewUser(c, "主流程最後", 103);
+        var subCode = await Publish(c, Chain(Ap("sa", "all", U(subBoss))));
+        var main = await Publish(c, Chain(Sub("sub", subCode), Ap("fin", "all", U(last))));
+        var inst = await Start(c, main, init, new() { ["amount"] = 100 });
+
+        Assert.Empty(await Pending(c, inst.InstanceId));                       // 主單在等子單，自己沒有待辦
+        var kid = Assert.Single(await Children(c, inst.InstanceId));
+        Assert.Equal(init, kid.InitiatorId);                                    // 起單人沿用
+        Assert.Null(kid.BusinessKey);
+        Assert.Contains("\"amount\":100", kid.DataJson);                        // 表單資料複製過去
+        Assert.Equal(subBoss, Assert.Single(await Pending(c, kid.InstanceId)).AssigneeId);
+
+        await Approve(c, kid.InstanceId, subBoss);
+        Assert.Equal(WfInstanceStatus.Approved, (await Inst(c, kid.InstanceId)).Status);
+        Assert.Equal(last, Assert.Single(await Pending(c, inst.InstanceId)).AssigneeId);   // 主單往下走
+        await Approve(c, inst.InstanceId, last);
+        Assert.Equal(WfInstanceStatus.Approved, (await Inst(c, inst.InstanceId)).Status);
+        Assert.Equal(2, c.Listener.Done.Count(f => f.Item1 == inst.InstanceId || f.Item1 == kid.InstanceId));
+    }
+
+    [Theory]
+    [InlineData("reject", "rejected")]
+    [InlineData("return", "returned")]
+    public async Task A_rejected_subprocess_rejects_or_returns_the_parent_as_configured(string onReject, string expected)
+    {
+        var c = NewCtx();
+        var init = await NewUser(c, "子否決起單", 103); var subBoss = await NewUser(c, "子否決簽核", 103);
+        var subCode = await Publish(c, Chain(Ap("sa", "all", U(subBoss))));
+        var inst = await Start(c, await Publish(c, Chain(Sub("sub", subCode, onReject))), init);
+        var kid = Assert.Single(await Children(c, inst.InstanceId));
+
+        await Act(c, (await TaskOf(c, kid.InstanceId, subBoss)).TaskId, subBoss, WfActions.Reject, "不行");
+        Assert.Equal(expected, (await Inst(c, inst.InstanceId)).Status);
+        if (onReject == "return")
+        {
+            // 退回起單人後重新送出，會重新起一張新的子單；舊的子單維持否決
+            var resubmit = Assert.Single(await Pending(c, inst.InstanceId));
+            Assert.Equal(init, resubmit.AssigneeId);
+            await Act(c, resubmit.TaskId, init, WfActions.Resubmit);
+            var kids = await Children(c, inst.InstanceId);
+            Assert.Equal(2, kids.Count);
+            Assert.Equal(WfInstanceStatus.Rejected, kids[0].Status);
+            Assert.Equal(WfInstanceStatus.Running, kids[1].Status);
+        }
+    }
+
+    [Fact]
+    public async Task Withdrawing_or_returning_the_parent_withdraws_open_subprocess_instances_and_a_late_child_result_is_ignored()
+    {
+        var c = NewCtx();
+        var init = await NewUser(c, "撤回起單", 103); var subBoss = await NewUser(c, "撤回子簽核", 103); var boss = await NewUser(c, "撤回並簽", 103);
+        var subCode = await Publish(c, Chain(Ap("sa", "all", U(subBoss))));
+        var g = new WfGraph();
+        g.Nodes.AddRange([Start(), new WfNode { Id = "p", Type = WfNodeTypes.ParallelSplit, Name = "分流" }, Sub("sub", subCode), Ap("b", "all", U(boss)), new WfNode { Id = "j", Type = WfNodeTypes.ParallelJoin, Name = "匯合" }, End()]);
+        g.Edges.AddRange([E("s", "p"), E("p", "sub"), E("p", "b"), E("sub", "j"), E("b", "j"), E("j", "e")]);
+        var inst = await Start(c, await Publish(c, g), init);
+        var kid = Assert.Single(await Children(c, inst.InstanceId));
+
+        // 並簽的另一支「退回起單人」→ 主單這一關被取消，子單一併撤回
+        await Act(c, (await TaskOf(c, inst.InstanceId, boss)).TaskId, boss, WfActions.ReturnInitiator, "退");
+        Assert.Equal(WfInstanceStatus.Returned, (await Inst(c, inst.InstanceId)).Status);
+        Assert.Equal(WfInstanceStatus.Withdrawn, (await Inst(c, kid.InstanceId)).Status);
+        Assert.Empty(await Pending(c, kid.InstanceId));
+
+        // 撤回主單：新起的子單也一併撤回
+        await Act(c, (await Pending(c, inst.InstanceId)).Single().TaskId, init, WfActions.Resubmit);
+        var kid2 = (await Children(c, inst.InstanceId)).Last();
+        Assert.Equal(WfInstanceStatus.Running, kid2.Status);
+        await InScope(c, sp => sp.GetRequiredService<IWorkflowService>().WithdrawAsync(inst.InstanceId, init, "不要了"));
+        Assert.Equal(WfInstanceStatus.Withdrawn, (await Inst(c, kid2.InstanceId)).Status);
+        Assert.Equal(WfInstanceStatus.Withdrawn, (await Inst(c, inst.InstanceId)).Status);
+    }
+
+    [Fact]
+    public async Task Subprocess_data_comes_back_only_when_asked_and_a_missing_or_too_deep_subprocess_pauses_the_parent()
+    {
+        var c = NewCtx();
+        var init = await NewUser(c, "帶回起單", 103); var subBoss = await NewUser(c, "帶回簽核", 103);
+        var subCode = await Publish(c, Chain(Ap("sa", "all", U(subBoss))));
+
+        var keep = await Start(c, await Publish(c, Chain(Sub("sub", subCode))), init, new() { ["note"] = "原值" });
+        var back = await Start(c, await Publish(c, Chain(Sub("sub", subCode, copyBack: true))), init, new() { ["note"] = "原值" });
+        foreach (var p in new[] { keep, back })
+        {
+            var kid = Assert.Single(await Children(c, p.InstanceId));
+            await InScope(c, async sp => { var db = sp.GetRequiredService<WorkflowDbContext>(); var k = await db.Instances.FirstAsync(i => i.InstanceId == kid.InstanceId); k.DataJson = "{\"note\":\"子單改過\",\"extra\":1}"; await db.SaveChangesAsync(); });
+            await Approve(c, kid.InstanceId, subBoss);
+        }
+        Assert.Contains("原值", (await Inst(c, keep.InstanceId)).DataJson);
+        Assert.DoesNotContain("extra", (await Inst(c, keep.InstanceId)).DataJson);
+        Assert.Contains("子單改過", (await Inst(c, back.InstanceId)).DataJson);
+        Assert.Contains("extra", (await Inst(c, back.InstanceId)).DataJson);
+
+        // 呼叫的流程不存在 → 主單暫停並說明原因
+        var missing = await Start(c, await Publish(c, Chain(Sub("sub", "no-such-flow"))), init);
+        var mi = await Inst(c, missing.InstanceId);
+        Assert.Equal(WfInstanceStatus.Paused, mi.Status);
+        Assert.Contains("no-such-flow", mi.PauseReason);
+
+        // 巢狀超過 3 層 → 第 4 層的子單起不來，上一層暫停
+        var code = await Publish(c, Chain(Ap("sa", "all", U(subBoss))));
+        for (var i = 0; i < 4; i++) code = await Publish(c, Chain(Sub("sub", code)));      // code 現在是「4 層巢狀」的最外層
+        var deep = await Start(c, code, init);
+        var level = deep; var depth = 0;
+        while ((await Children(c, level.InstanceId)).FirstOrDefault() is { } next) { level = next; depth++; }
+        Assert.Equal(WfNodeTypes.MaxSubDepth, depth);
+        Assert.Equal(WfInstanceStatus.Paused, (await Inst(c, level.InstanceId)).Status);
+        Assert.Contains("巢狀", (await Inst(c, level.InstanceId)).PauseReason);
+    }
+
+    [Fact]
+    public async Task Publishing_checks_that_the_called_flow_exists_and_that_subprocesses_do_not_loop_or_nest_too_deep()
+    {
+        var c = NewCtx();
+        var admin = await c.App.CreateAdminClientAsync2();
+        var approver = await NewUser(c, "發布檢查", 103);
+        object Flow(params object[] mid)
+        {
+            var ids = new[] { "s" }.Concat(mid.Select(m => (string)((dynamic)m).id)).Append("e").ToList();
+            return new
+            {
+                nodes = new object[] { new { id = "s", type = "start", name = "開始" } }.Concat(mid).Append(new { id = "e", type = "end", name = "結束" }).ToArray(),
+                edges = Enumerable.Range(0, ids.Count - 1).Select(i => (object)new { from = ids[i], to = ids[i + 1] }).ToArray()
+            };
+        }
+        object Approval() => new { id = "a", type = "approval", name = "簽核", mode = "all", approvers = new[] { new { type = "user", userId = approver } } };
+        object Call(string code) => new { id = "sub", type = "subprocess", name = "呼叫", subDefinitionCode = code, subOnReject = "reject" };
+        async Task<JsonElement> SaveAndPublish(string code, object graph)
+        {
+            var saved = await J(await admin.PostAsJsonAsync("/wf/definition", new { code, name = code, graph }));
+            Assert.Equal(200, saved.GetProperty("code").GetInt32());
+            return await J(await admin.PostAsync($"/wf/definition/{saved.GetProperty("data").GetProperty("definitionId").GetInt64()}/publish", null));
+        }
+        var n = Interlocked.Increment(ref _seq);
+        string A = $"loopA{n}", B = $"loopB{n}", Leaf = $"leaf{n}", Ghost = $"ghost{n}";
+
+        var r = await SaveAndPublish(A, Flow(Call(Ghost)));                         // 呼叫沒發布的流程
+        Assert.Equal(500, r.GetProperty("code").GetInt32());
+        Assert.Contains("不存在或尚未發布", r.GetProperty("msg").GetString());
+
+        r = await SaveAndPublish(A, Flow(Call(A)));                                 // 呼叫自己
+        Assert.Equal(500, r.GetProperty("code").GetInt32());
+        Assert.Contains("繞回", r.GetProperty("msg").GetString());
+
+        Assert.Equal(200, (await SaveAndPublish(Leaf, Flow(Approval()))).GetProperty("code").GetInt32());
+        Assert.Equal(200, (await SaveAndPublish(B, Flow(Call(Leaf)))).GetProperty("code").GetInt32());
+        Assert.Equal(200, (await SaveAndPublish(A, Flow(Call(B)))).GetProperty("code").GetInt32());
+
+        r = await SaveAndPublish(B, Flow(Call(A)));                                 // B → A → B 繞圈
+        Assert.Equal(500, r.GetProperty("code").GetInt32());
+        Assert.Contains("繞回", r.GetProperty("msg").GetString());
+
+        // 太深：Leaf ← L1 ← L2 ← L3 ← L4（4 層）
+        string prev = Leaf;
+        for (var i = 1; i <= 3; i++) { var cur = $"deep{n}_{i}"; Assert.Equal(200, (await SaveAndPublish(cur, Flow(Call(prev)))).GetProperty("code").GetInt32()); prev = cur; }
+        r = await SaveAndPublish($"deep{n}_4", Flow(Call(prev)));
+        Assert.Equal(500, r.GetProperty("code").GetInt32());
+        Assert.Contains("巢狀", r.GetProperty("msg").GetString());
+
+        // 圖本身：沒選流程、否決處理不合法
+        Assert.Contains(Chain(new WfNode { Id = "x", Type = WfNodeTypes.SubProcess, Name = "x" }).Validate(), e => e.Contains("沒有選擇要呼叫的流程"));
+        Assert.Contains(Chain(Sub("x", "abc", "weird")).Validate(), e => e.Contains("否決處理"));
+    }
+
     private static async Task<JsonElement> J(HttpResponseMessage r) => await r.Content.ReadFromJsonAsync<JsonElement>();
 }
 

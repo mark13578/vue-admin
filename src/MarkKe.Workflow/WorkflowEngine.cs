@@ -91,7 +91,9 @@ public class WorkflowEngine : IWorkflowService
     private static readonly JsonSerializerOptions Json = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     // ================================================================ 起單
-    public async Task<WfInstance> StartAsync(StartRequest req, CancellationToken ct = default)
+    public Task<WfInstance> StartAsync(StartRequest req, CancellationToken ct = default) => StartCoreAsync(req, null, null, ct);
+
+    private async Task<WfInstance> StartCoreAsync(StartRequest req, long? parentInstanceId, long? parentNodeInstId, CancellationToken ct)
     {
         var title = (req.Title ?? "").Trim();
         if (title.Length is 0 or > 200) throw new ServiceException("標題必填，最長 200 字");
@@ -104,7 +106,8 @@ public class WorkflowEngine : IWorkflowService
         var inst = new WfInstance
         {
             DefinitionId = def.DefinitionId, DefinitionCode = def.Code, DefinitionName = def.Name, Version = def.Version, Title = title, BusinessKey = req.BusinessKey, DocNo = string.IsNullOrWhiteSpace(req.DocNo) ? null : req.DocNo.Trim(),
-            InitiatorId = user.UserId, InitiatorDeptId = user.DeptId, DataJson = JsonSerializer.Serialize(req.Data ?? new(), Json), StartTime = DateTime.UtcNow
+            InitiatorId = user.UserId, InitiatorDeptId = user.DeptId, DataJson = JsonSerializer.Serialize(req.Data ?? new(), Json), StartTime = DateTime.UtcNow,
+            ParentInstanceId = parentInstanceId, ParentNodeInstId = parentNodeInstId
         };
         _db.Instances.Add(inst);
         await _db.SaveChangesAsync(ct);
@@ -238,7 +241,78 @@ public class WorkflowEngine : IWorkflowService
             case WfNodeTypes.Approval:
                 await ActivateApprovalAsync(inst, graph, node, prev, ct);
                 break;
+            case WfNodeTypes.SubProcess:
+                await StartSubProcessAsync(inst, node, prev, ct);
+                break;
         }
+    }
+
+    // ================================================================ 子流程
+    /// <summary>目前這張單在第幾層（主單 = 0）。</summary>
+    private async Task<int> DepthOfAsync(WfInstance inst, CancellationToken ct)
+    {
+        var depth = 0; var cur = inst.ParentInstanceId;
+        while (cur is { } id && depth <= WfNodeTypes.MaxSubDepth + 1)
+        {
+            depth++;
+            cur = await _db.Instances.AsNoTracking().Where(i => i.InstanceId == id).Select(i => i.ParentInstanceId).FirstOrDefaultAsync(ct);
+        }
+        return depth;
+    }
+
+    private async Task StartSubProcessAsync(WfInstance inst, WfNode node, long? prev, CancellationToken ct)
+    {
+        var ni = new WfNodeInst { InstanceId = inst.InstanceId, NodeId = node.Id, NodeType = node.Type, NodeName = node.Name, PrevNodeInstId = prev };
+        _db.NodeInsts.Add(ni);
+        await _db.SaveChangesAsync(ct);
+
+        if (await DepthOfAsync(inst, ct) >= WfNodeTypes.MaxSubDepth) { await PauseAsync(inst, ni, node, $"子流程最多只能巢狀 {WfNodeTypes.MaxSubDepth} 層", ct); return; }
+        var code = node.SubDefinitionCode ?? "";
+        if (!await _db.Definitions.AsNoTracking().AnyAsync(d => d.Code == code && d.Status == "1", ct)) { await PauseAsync(inst, ni, node, $"找不到已發布的子流程「{code}」", ct); return; }
+
+        try
+        {
+            // 子單沿用起單人與目前的表單資料；不帶業務關聯（避免子單結束時去改主單對應的業務資料）
+            var data = JsonSerializer.Deserialize<Dictionary<string, object?>>(inst.DataJson, Json) ?? new();
+            var child = await StartCoreAsync(new StartRequest { DefinitionCode = code, InitiatorId = inst.InitiatorId, Title = Cut($"{inst.Title}（{(string.IsNullOrWhiteSpace(node.Name) ? "子流程" : node.Name)}）", 200), Data = data }, inst.InstanceId, ni.NodeInstId, ct);
+            await LogAsync(inst, null, ni, null, "subStart", $"子單 #{child.InstanceId}", ct);
+        }
+        catch (ServiceException ex) { await PauseAsync(inst, ni, node, "無法起子單：" + ex.Message, ct); }
+    }
+
+    private static string Cut(string s, int max) => s.Length <= max ? s : s[..max];
+
+    /// <summary>子單結束：同意 → 主單往下走；否決／撤回 → 依節點設定讓主單否決或退回起單人。主單已不在等這個子單（被退回、撤回…）就什麼都不做。</summary>
+    private async Task OnChildFinishedAsync(WfInstance child, string result, CancellationToken ct)
+    {
+        if (child.ParentInstanceId is not { } pid || child.ParentNodeInstId is not { } pni) return;
+        var parent = await _db.Instances.FirstOrDefaultAsync(i => i.InstanceId == pid, ct);
+        var ni = await _db.NodeInsts.FirstOrDefaultAsync(n => n.NodeInstId == pni, ct);
+        if (parent is null || ni is null || ni.Status != "active" || parent.Status != WfInstanceStatus.Running) return;
+        var graph = WfGraph.Parse((await _db.Definitions.AsNoTracking().FirstAsync(d => d.DefinitionId == parent.DefinitionId, ct)).GraphJson);
+        var node = graph.Node(ni.NodeId);
+        if (node is null) return;
+
+        if (result == WfInstanceStatus.Approved)
+        {
+            if (node.SubCopyBack)
+            {
+                var merged = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(parent.DataJson, Json) ?? new();
+                foreach (var kv in JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(child.DataJson, Json) ?? new()) merged[kv.Key] = kv.Value;
+                parent.DataJson = JsonSerializer.Serialize(merged, Json);
+            }
+            ni.Status = "done"; ni.FinishTime = DateTime.UtcNow;
+            await LogAsync(parent, null, ni, null, "subApproved", $"子單 #{child.InstanceId} 核准", ct);
+            foreach (var e in graph.Out(node.Id).ToList()) await EnterAsync(parent, graph, e.To, ni.PrevNodeInstId, ct);      // 子流程不算「上一關」（不能退回到它）
+            await _db.SaveChangesAsync(ct);
+            return;
+        }
+
+        var why = $"子單 #{child.InstanceId} {ResultText(result)}";
+        await LogAsync(parent, null, ni, null, "subRejected", why, ct);
+        if (node.SubOnReject == "return") await ReturnAsync(parent, graph, ni, true, why, child.InitiatorId, ct);
+        else await FinishAsync(parent, WfInstanceStatus.Rejected, ct);
+        await _db.SaveChangesAsync(ct);
     }
 
     private async Task ActivateApprovalAsync(WfInstance inst, WfGraph graph, WfNode node, long? prev, CancellationToken ct)
@@ -404,6 +478,7 @@ public class WorkflowEngine : IWorkflowService
         foreach (var l in _sp.GetServices<IWorkflowListener>())
             try { await l.OnFinishedAsync(inst, result, ct); }
             catch (Exception ex) { _log.LogError(ex, "簽核結束回呼失敗（單據 {Id}）", inst.InstanceId); }
+        if (inst.ParentInstanceId is not null) await OnChildFinishedAsync(inst, result, ct);
     }
 
     public async Task WithdrawAsync(long instanceId, long userId, string? comment, CancellationToken ct = default)
@@ -447,7 +522,7 @@ public class WorkflowEngine : IWorkflowService
         foreach (var ni in stuck)
         {
             var node = graph.Node(ni.NodeId)!;
-            if (node.Type == WfNodeTypes.Exclusive)                               // 條件分支卡住：重新評估（多半是表單資料或流程已修正）
+            if (node.Type == WfNodeTypes.Exclusive || node.Type == WfNodeTypes.SubProcess)   // 條件分支／子流程卡住：重新評估（多半是表單資料或流程已修正）
             {
                 ni.Status = "done"; ni.FinishTime = DateTime.UtcNow;
                 await _db.SaveChangesAsync(ct);
@@ -585,6 +660,17 @@ public class WorkflowEngine : IWorkflowService
         var nodes = await _db.NodeInsts.Where(n => n.InstanceId == instanceId && (n.Status == "active" || n.Status == "paused")).ToListAsync(ct);
         foreach (var n in nodes) { n.Status = "cancelled"; n.FinishTime = DateTime.UtcNow; }
         await _db.SaveChangesAsync(ct);
+        // 主單這一關被取消（退回、撤回、否決、結束）：還沒結束的子單一併撤回
+        var subNodeIds = nodes.Where(n => n.NodeType == WfNodeTypes.SubProcess).Select(n => n.NodeInstId).ToList();
+        if (subNodeIds.Count > 0)
+        {
+            var kids = await _db.Instances.Where(i => i.ParentNodeInstId != null && subNodeIds.Contains(i.ParentNodeInstId.Value)).ToListAsync(ct);
+            foreach (var kid in kids.Where(k => !WfInstanceStatus.IsTerminal(k.Status)))
+            {
+                await LogAsync(kid, null, null, null, "withdraw", "主單已不再等待這張子單，自動撤回", ct);
+                await FinishAsync(kid, WfInstanceStatus.Withdrawn, ct);
+            }
+        }
     }
 
     private async Task LogAsync(WfInstance inst, WfTask? task, WfNodeInst? ni, long? userId, string action, string? comment, CancellationToken ct)

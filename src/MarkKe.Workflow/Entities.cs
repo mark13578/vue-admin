@@ -62,6 +62,9 @@ public class WfInstance : WfEntity
     [Column("pause_reason"), MaxLength(300)] public string? PauseReason { get; set; }
     [Column("start_time")] public DateTime StartTime { get; set; }
     [Column("end_time")] public DateTime? EndTime { get; set; }
+    /// <summary>子單：來自哪張主單、主單的哪一次節點紀錄（子流程節點）。主單為 null。</summary>
+    [Column("parent_instance_id")] public long? ParentInstanceId { get; set; }
+    [Column("parent_node_inst_id")] public long? ParentNodeInstId { get; set; }
 }
 
 /// <summary>流程走到某個簽核節點／匯合節點的一次紀錄（同一節點被退回再走會有多筆）。</summary>

@@ -49,6 +49,26 @@ public class WfDefinitionController : WorkflowControllerBase
     }
 
     /// <summary>試算：假設由某人起單，每個簽核節點會找到誰（設計流程時確認組織設定是否正確）。</summary>
+    /// <summary>檢查子流程：呼叫的流程要已發布、不能直接或繞一圈呼叫到自己、巢狀不超過上限。</summary>
+    private async Task<List<string>> CheckSubProcessesAsync(string code, WfGraph graph)
+    {
+        var errs = new List<string>();
+        async Task Visit(string current, WfGraph g, List<string> path)
+        {
+            foreach (var n in g.Nodes.Where(n => n.Type == WfNodeTypes.SubProcess))
+            {
+                var target = n.SubDefinitionCode ?? "";
+                if (path.Contains(target)) { errs.Add($"子流程「{n.Name}」會繞回呼叫自己（{string.Join(" → ", path.Append(target))}）"); continue; }
+                if (path.Count > WfNodeTypes.MaxSubDepth) { errs.Add($"子流程巢狀超過 {WfNodeTypes.MaxSubDepth} 層（{string.Join(" → ", path.Append(target))}）"); continue; }
+                var def = await _db.Definitions.AsNoTracking().Where(x => x.Code == target && x.Status == "1").OrderByDescending(x => x.Version).FirstOrDefaultAsync();
+                if (def is null) { errs.Add($"子流程「{n.Name}」呼叫的流程「{target}」不存在或尚未發布"); continue; }
+                await Visit(target, WfGraph.Parse(def.GraphJson), [.. path, target]);
+            }
+        }
+        await Visit(code, graph, [code]);
+        return errs.Distinct().ToList();
+    }
+
     [RequirePermission("wf:definition:list")]
     [HttpPost("preview-approvers")]
     public async Task<IActionResult> PreviewApprovers([FromBody] PreviewRequest req)
@@ -121,7 +141,9 @@ public class WfDefinitionController : WorkflowControllerBase
     {
         var d = await _db.Definitions.FirstOrDefaultAsync(x => x.DefinitionId == id) ?? throw new ServiceException("流程不存在");
         if (d.Status != "0") throw new ServiceException("只有草稿可以發布");
-        var errors = WfGraph.Parse(d.GraphJson).Validate();
+        var parsed = WfGraph.Parse(d.GraphJson);
+        var errors = parsed.Validate();
+        if (errors.Count == 0) errors.AddRange(await CheckSubProcessesAsync(d.Code, parsed));
         if (errors.Count > 0) throw new ServiceException("流程圖有問題，無法發布：" + string.Join("；", errors));
         foreach (var old in await _db.Definitions.Where(x => x.Code == d.Code && x.Status == "1").ToListAsync()) old.Status = "2";
         d.Status = "1"; d.PublishTime = DateTime.UtcNow;
@@ -429,6 +451,8 @@ public class WfInstanceController : WorkflowControllerBase
         {
             i.InstanceId, i.DocNo, i.Title, i.DefinitionCode, i.DefinitionName, i.Version, i.BusinessKey, i.Status, i.PauseReason, i.StartTime, i.EndTime, i.InitiatorId, initiator = N(i.InitiatorId),
             data = filteredData,
+            parent = i.ParentInstanceId is { } pid ? await _db.Instances.AsNoTracking().Where(x => x.InstanceId == pid).Select(x => new { x.InstanceId, x.Title, x.Status }).FirstOrDefaultAsync() : null,
+            children = await _db.Instances.AsNoTracking().Where(x => x.ParentInstanceId == id).OrderBy(x => x.InstanceId).Select(x => new { x.InstanceId, x.Title, x.Status, x.DefinitionName }).ToListAsync(),
             signatures = await _db.Signatures.AsNoTracking().Where(s => ids.Contains(s.UserId)).ToDictionaryAsync(s => s.UserId, s => s.ImageData),
             tasks = tasks.Select(t => new { t.TaskId, t.NodeId, t.NodeName, t.AssigneeId, assignee = N(t.AssigneeId), onBehalfOf = t.OriginalAssigneeId is { } o ? N(o) : null, t.Kind, t.Status, t.Action, t.Comment, t.CreateTime, t.DueTime, t.FinishTime }),
             logs = logs.Select(l => new { l.LogId, l.NodeName, l.UserId, user = N(l.UserId), l.Action, l.Comment, l.CreateTime })

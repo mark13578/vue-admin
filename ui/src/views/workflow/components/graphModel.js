@@ -1,6 +1,6 @@
 // 流程圖資料（與後端 WfGraph 的 JSON 相同）與 bpmn.js 之間的轉換與預設值
 
-export const NODE_TYPES = { start: 'start', end: 'end', approval: 'approval', exclusive: 'exclusive', split: 'parallelSplit', join: 'parallelJoin' }
+export const NODE_TYPES = { start: 'start', end: 'end', approval: 'approval', exclusive: 'exclusive', split: 'parallelSplit', join: 'parallelJoin', sub: 'subprocess' }
 
 export const MODE_OPTIONS = [
   { value: 'all', label: '會簽（全部同意）' },
@@ -64,6 +64,7 @@ export function normalizeGraph(g) {
       node.approvers = (node.approvers || []).map(a => ({ level: 1, ...a }))
       node.mode ||= 'all'; node.ratio ||= 50; node.selfRule ||= 'skip'; node.timeoutHours ||= 0
     }
+    if (node.type === 'subprocess') { node.subOnReject ||= 'reject'; node.subCopyBack = !!node.subCopyBack; node.subDefinitionCode ||= '' }
     graph.nodes.push(node)
   }
   for (const e of g?.edges || []) graph.edges.push({ from: e.from, to: e.to, isDefault: !!e.isDefault, conditions: (e.conditions || []).map(c => ({ ...c })) })
@@ -101,8 +102,8 @@ export function setLinear(g, steps) {
 
 // ---------------- 轉成 BPMN XML（只含結構與位置）----------------
 
-const SIZE = { start: [36, 36], end: [36, 36], approval: [110, 70], exclusive: [50, 50], parallelSplit: [50, 50], parallelJoin: [50, 50] }
-const TAG = { start: 'startEvent', end: 'endEvent', approval: 'userTask', exclusive: 'exclusiveGateway', parallelSplit: 'parallelGateway', parallelJoin: 'parallelGateway' }
+const SIZE = { start: [36, 36], end: [36, 36], approval: [110, 70], subprocess: [110, 70], exclusive: [50, 50], parallelSplit: [50, 50], parallelJoin: [50, 50] }
+const TAG = { start: 'startEvent', end: 'endEvent', approval: 'userTask', subprocess: 'callActivity', exclusive: 'exclusiveGateway', parallelSplit: 'parallelGateway', parallelJoin: 'parallelGateway' }
 const esc = s => String(s ?? '').replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]))
 
 function autoLayout(g) {
@@ -137,7 +138,7 @@ export function toBpmnXml(g) {
   return `<?xml version="1.0" encoding="UTF-8"?><bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="Defs" targetNamespace="http://markke/wf"><bpmn:process id="Process_1" isExecutable="false">${nodes}${flows}</bpmn:process><bpmndi:BPMNDiagram id="D1"><bpmndi:BPMNPlane id="P1" bpmnElement="Process_1">${shapes}${edges}</bpmndi:BPMNPlane></bpmndi:BPMNDiagram></bpmn:definitions>`
 }
 
-const TYPE_OF = { 'bpmn:StartEvent': 'start', 'bpmn:EndEvent': 'end', 'bpmn:UserTask': 'approval', 'bpmn:ExclusiveGateway': 'exclusive' }
+const TYPE_OF = { 'bpmn:StartEvent': 'start', 'bpmn:EndEvent': 'end', 'bpmn:UserTask': 'approval', 'bpmn:CallActivity': 'subprocess', 'bpmn:ExclusiveGateway': 'exclusive' }
 
 /** 從畫布讀回流程圖，保留 model 裡既有的簽核設定（用節點編號與連線兩端對應）。 */
 export function readCanvas(modeler, model) {
@@ -149,11 +150,13 @@ export function readCanvas(modeler, model) {
     let type = TYPE_OF[el.type]
     if (!type) type = (el.incoming || []).filter(c => c.type === 'bpmn:SequenceFlow').length > 1 ? 'parallelJoin' : 'parallelSplit'
     const prev = old[el.id]
-    const n = prev && (prev.type === type || (prev.type !== 'approval' && type !== 'approval')) ? prev : { id: el.id }
+    const plain = t => t !== 'approval' && t !== 'subprocess'
+    const n = prev && (prev.type === type || (plain(prev.type) && plain(type))) ? prev : { id: el.id }
     n.id = el.id; n.type = type
     n.name = el.businessObject.name || n.name || defaultName(type)
     n.x = Math.round(el.x); n.y = Math.round(el.y)
     if (type === 'approval' && !n.approvers) Object.assign(n, newApproval(el.id, n.name), { name: n.name })
+    if (type === 'subprocess' && n.subOnReject == null) Object.assign(n, { subDefinitionCode: '', subOnReject: 'reject', subCopyBack: false })
     return n
   })
   const oldEdge = Object.fromEntries(model.edges.map(e => [e.from + '→' + e.to, e]))
@@ -162,7 +165,7 @@ export function readCanvas(modeler, model) {
 }
 
 export function defaultName(type) {
-  return { start: '開始', end: '結束', approval: '簽核', exclusive: '條件分支', parallelSplit: '並簽分流', parallelJoin: '並簽匯合' }[type] || type
+  return { start: '開始', end: '結束', approval: '簽核', subprocess: '子流程', exclusive: '條件分支', parallelSplit: '並簽分流', parallelJoin: '並簽匯合' }[type] || type
 }
 
 /** 送給後端前去掉只給畫面用的欄位。 */

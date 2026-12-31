@@ -13,6 +13,17 @@
             <el-tag v-for="(v, k) in d.data" :key="k" type="info" style="margin-right: 6px">{{ k }}：{{ typeof v === 'object' ? JSON.stringify(v) : v }}</el-tag>
           </el-descriptions-item>
         </el-descriptions>
+        <el-alert v-if="d.parent" type="info" :closable="false" show-icon style="margin-top: 10px">
+          <template #title>這是子單，來自主單 <el-link type="primary" @click="reload(d.parent.instanceId)">#{{ d.parent.instanceId }} {{ d.parent.title }}</el-link>（{{ statusTag(d.parent.status).text }}）</template>
+        </el-alert>
+        <div v-if="d.children && d.children.length" style="margin-top: 10px">
+          <b>子流程單據</b>
+          <div v-for="k in d.children" :key="k.instanceId" style="margin-top: 4px">
+            <el-link type="primary" @click="reload(k.instanceId)">#{{ k.instanceId }} {{ k.title }}</el-link>
+            <el-tag size="small" :type="statusTag(k.status).type" style="margin-left: 8px">{{ statusTag(k.status).text }}</el-tag>
+            <span class="hint" style="margin-left: 6px">{{ k.definitionName }}</span>
+          </div>
+        </div>
         <TaskForm v-if="isDyn" :key="d.instanceId + '-' + d.tasks.length + d.status" ref="taskFormRef" :instance-id="d.instanceId" />
         <el-alert v-if="d.status === 'paused'" type="error" :closable="false" show-icon style="margin-top: 10px" :title="d.pauseReason || '流程暫停'" description="請管理員補好組織資料（部門主管、角色、職務）後恢復，或直接指定簽核人。" />
 
