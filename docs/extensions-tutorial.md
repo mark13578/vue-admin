@@ -250,10 +250,10 @@ npm run build
 模組用到第三方套件時，把那些 `.dll` 放在同一個子資料夾，例如 `Extensions\Crm\Crm.dll` 加上它的相依；不要和主程式已有的套件版本衝突。
 
 **我想多加一個欄位**
-`EnsureCreatedAsync` 只負責「第一次建立」。之後加欄位要自己在 `InitializeAsync` 裡寫升級語句（先檢查欄位是否存在，再 `ALTER TABLE`），並且要能重複執行。這部分目前沒有自動化工具。
+`EnsureCreatedAsync` 每次啟動都會把資料庫「補齊」到與你目前的實體模型一致：**缺少的資料表會建立、既有資料表缺少的欄位會新增**（新增的必填欄位用型別預設值填入既有資料列），所以新版本多了欄位或資料表，只要照常升級模組、重啟即可，不必自己寫 `ALTER TABLE`。它**只做新增**：不會刪除、改名或改欄位型別，也不會替既有資料表補索引——這些有資料風險，仍需自己在 `InitializeAsync` 寫升級語句（先檢查再執行，並且要能重複執行）。
 
 **用的是 MySQL／SQL Server／PostgreSQL**
-`UseMarkKeDatabase` 會跟著設定的資料庫走，`EnsureCreatedAsync` 用 EF 產生各資料庫的建表語法。但目前只在 SQLite 實測過；換資料庫請先在測試環境驗證建表。
+`UseMarkKeDatabase` 會跟著設定的資料庫走，建表與加欄位的語法由 EF 依資料庫產生。但目前只在 SQLite 實測過（有自動測試）；MySQL、SQL Server、PostgreSQL 請先在測試環境驗證。
 
 **核心升級後我的模組壞了**
 核心的公開介面（`MarkKe.Common`／`Data`／`Framework`）有變動時，模組要用新版重新建置。升級前先在測試環境跑一次。
