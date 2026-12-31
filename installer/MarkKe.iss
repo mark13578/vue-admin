@@ -54,6 +54,7 @@ Source: "files\start-markke.cmd"; DestDir: "{app}"; Flags: ignoreversion; Check:
 
 [Dirs]
 Name: "{commonappdata}\MarkKe"; Flags: uninsneveruninstall
+Name: "{app}\Extensions"
 
 [INI]
 Filename: "{app}\開啟 MarkKe 後台.url"; Section: "InternetShortcut"; Key: "URL"; String: "{code:GetOpenUrl}"

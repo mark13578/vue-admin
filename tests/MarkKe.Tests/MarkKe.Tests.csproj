@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -22,10 +22,16 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\MarkKe.Admin\MarkKe.Admin.csproj" />
+    <!-- 範例擴充模組只建置、不引用：測試時把它的 .dll 複製到 ext 資料夾，走真正的「從資料夾載入」流程 -->
+    <ProjectReference Include="..\..\samples\MarkKe.Sample.Extension\MarkKe.Sample.Extension.csproj" ReferenceOutputAssembly="false" OutputItemType="SampleExtensionDll" />
     <ProjectReference Include="..\..\src\MarkKe.Common\MarkKe.Common.csproj" />
     <ProjectReference Include="..\..\src\MarkKe.Data\MarkKe.Data.csproj" />
     <ProjectReference Include="..\..\src\MarkKe.Framework\MarkKe.Framework.csproj" />
     <ProjectReference Include="..\..\src\MarkKe.System\MarkKe.System.csproj" />
   </ItemGroup>
+
+  <Target Name="CopySampleExtension" AfterTargets="Build">
+    <Copy SourceFiles="@(SampleExtensionDll)" DestinationFolder="$(OutDir)ext" />
+  </Target>
 
 </Project>

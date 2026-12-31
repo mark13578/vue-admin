@@ -3,6 +3,7 @@ using Microsoft.Extensions.FileProviders;
 using System.Text.Json.Serialization;
 using MarkKe.Admin.Monitoring;
 using MarkKe.Data;
+using MarkKe.Framework.Extensions;
 using MarkKe.Framework;
 using MarkKe.Framework.Middleware;
 using MarkKe.Framework.Security;
@@ -27,7 +28,21 @@ builder.Services.AddMarkKeSystem();
 builder.Services.AddMarkKeQuartz();
 builder.Services.AddMarkKeGenerator();
 
-builder.Services.AddControllers()
+// 擴充模組：自動載入 Extensions 資料夾裡的 .dll（見 docs/extensions.md）
+var extensions = ExtensionLoader.Load(builder.Configuration, Console.WriteLine);
+builder.Services.AddSingleton<IReadOnlyList<ExtensionInfo>>(extensions);
+
+var mvc = builder.Services.AddControllers();
+foreach (var ext in extensions.Where(e => e.Instance is not null))
+{
+    try
+    {
+        ext.Instance!.ConfigureServices(builder.Services, builder.Configuration);
+        mvc.AddApplicationPart(ext.Assembly!);
+    }
+    catch (Exception ex) { ext.Error = "ConfigureServices 失敗：" + ex.Message; Console.WriteLine($"擴充模組 {ext.Name} 註冊失敗：{ex.Message}"); }
+}
+mvc
     .AddJsonOptions(opts =>
     {
         opts.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
@@ -54,6 +69,15 @@ if (autoMigrate || autoSeed)
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<MarkKeDbContext>();
     await DatabaseSeeder.InitializeAsync(db, autoMigrate, autoSeed);
+    foreach (var ext in extensions.Where(e => e.Instance is not null && e.Error is null))
+    {
+        try
+        {
+            using var extScope = app.Services.CreateScope();
+            await ext.Instance!.InitializeAsync(extScope.ServiceProvider, CancellationToken.None);
+        }
+        catch (Exception ex) { ext.Error = "InitializeAsync 失敗：" + ex.Message; Console.WriteLine($"擴充模組 {ext.Name} 初始化失敗：{ex.Message}"); }
+    }
     if (seedOnly)
     {
         Console.WriteLine("資料庫結構建立與台灣繁體中文初始資料匯入完成。");

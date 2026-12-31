@@ -22,6 +22,12 @@
 
 ## 2026-12-31
 
+### 擴充模組機制
+- 客製功能做成獨立 `.dll` 放進 `Extensions` 資料夾，重新啟動自動載入，不必改核心或重新建置：實作 `IMarkKeExtension`（`ConfigureServices` 註冊服務、`InitializeAsync` 建表與補選單），Controller 自動加入路由。選單用 `ExtensionMenus.EnsureAsync`（可重複執行、不覆寫、自動授權給租戶管理員）。
+- 載入或初始化失敗只略過該模組；`GET /system/extension/list`（平台管理員）可查載入狀態。`Extensions:Path`／`Extensions:Enabled` 可調整。
+- 前端客製頁面放 `ui/src/views/custom/`，選單元件路徑填 `custom/...`，需重新建置前端一次。
+- 範例專案 `samples/MarkKe.Sample.Extension`；安裝程式建立 `Extensions` 資料夾，升級不會動它。說明見 `docs/extensions.md`。
+
 ### 登入原則（以租戶為單位）
 - 新頁面「系統管理 > 登入原則」（租戶管理員可改自己租戶的）：驗證碼開關、自助註冊開關、登入失敗上限與鎖定時間、密碼長度與複雜度（英文字母／大小寫／數字／特殊符號）、初始密碼、首次登入須改密碼、密碼有效天數。即時生效，不必重啟。
 - 密碼規則套用在新增使用者、重設密碼、個人中心改密碼、自助註冊、建立租戶與平台替租戶重設管理員密碼；外部驗證（LDAP 等）帳號不受影響。

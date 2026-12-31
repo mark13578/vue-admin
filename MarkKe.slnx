@@ -8,6 +8,9 @@
     <Project Path="src/MarkKe.Quartz/MarkKe.Quartz.csproj" />
     <Project Path="src/MarkKe.System/MarkKe.System.csproj" />
   </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/MarkKe.Sample.Extension/MarkKe.Sample.Extension.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/MarkKe.Tests/MarkKe.Tests.csproj" />
   </Folder>

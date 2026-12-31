@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 範例擴充模組：示範如何把客製功能做成獨立 .dll，放進伺服器的 Extensions 資料夾。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Private=false：不把 MarkKe 本身的 .dll 複製到模組輸出資料夾（執行時由主程式提供） -->
+    <ProjectReference Include="..\..\src\MarkKe.Common\MarkKe.Common.csproj"><Private>false</Private></ProjectReference>
+    <ProjectReference Include="..\..\src\MarkKe.Data\MarkKe.Data.csproj"><Private>false</Private></ProjectReference>
+    <ProjectReference Include="..\..\src\MarkKe.Framework\MarkKe.Framework.csproj"><Private>false</Private></ProjectReference>
+  </ItemGroup>
+
+</Project>
