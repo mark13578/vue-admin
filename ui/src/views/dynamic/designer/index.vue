@@ -59,6 +59,10 @@
               <el-select v-model="def.workflowCode" clearable placeholder="不綁定" style="width: 100%"><el-option v-for="w in flows" :key="w.code" :label="`${w.name}（${w.code}）`" :value="w.code" /></el-select>
               <div class="hint">綁定後列表出現「送簽」，送簽後資料鎖定，簽核結束自動回寫狀態。表單欄位可用在流程的條件與「表單欄位指定簽核人」。</div>
             </el-form-item>
+            <el-form-item v-if="def.kind !== 'detail'" label="選單位置">
+              <el-select v-model="def.menuParentId" clearable placeholder="預設：自訂表單" style="width: 100%"><el-option v-for="m in menuDirs" :key="m.id" :label="m.name" :value="m.id" /></el-select>
+              <div class="hint">發布後，這張表單的選單會出現在選定的目錄下；已發布的表單改選後再發布，選單會搬過去。目錄可在「系統管理 → 選單管理」自行新增。</div>
+            </el-form-item>
             <el-form-item label="選單圖示"><el-input v-model="def.icon" placeholder="例如 form、list、user" /></el-form-item>
             <el-form-item label="備註"><el-input v-model="def.remark" type="textarea" :rows="2" /></el-form-item>
           </el-form>
@@ -167,7 +171,7 @@
 <script setup name="DynamicDesigner">
 import { ref, reactive, computed, getCurrentInstance } from 'vue'
 import { ElMessageBox } from 'element-plus'
-import { listForms, getForm, saveForm, validateForm, publishForm, delForm, exportForm, publishedForms } from '@/api/dynamic'
+import { listForms, getForm, saveForm, validateForm, publishForm, delForm, exportForm, publishedForms, formMenuDirs } from '@/api/dynamic'
 import { startable } from '@/api/workflow'
 import { optionselect as dictTypeOptions } from '@/api/system/dict/type'
 
@@ -184,13 +188,13 @@ const form = reactive({ formId: null })
 const published = ref(false)
 const publishedNames = ref(new Set())
 const def = ref(blankDef())
-const masters = ref([]); const flows = ref([]); const dictTypes = ref([])
+const masters = ref([]); const flows = ref([]); const menuDirs = ref([]); const dictTypes = ref([])
 const fileRef = ref(null)
 const fileOpen = ref(false); const fileRow = ref({})
 const serialOpen = ref(false); const serialRow = ref({ serial: {} })
 const optOpen = ref(false); const optText = ref(''); let optRow = null
 
-function blankDef() { return { code: '', name: '', kind: 'single', parentCode: null, titleField: null, workflowCode: null, icon: 'form', remark: '', fields: [], rules: [] } }
+function blankDef() { return { code: '', name: '', kind: 'single', parentCode: null, titleField: null, workflowCode: null, icon: 'form', menuParentId: null, remark: '', fields: [], rules: [] } }
 const fmt = v => { if (!v) return ''; const d = new Date(/[zZ]$/.test(v) ? v : v + 'Z'); const z = n => String(n).padStart(2, '0'); return isNaN(d) ? v : `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}` }
 
 function getList() { loading.value = true; listForms(query).then(r => { rows.value = r.rows; total.value = r.total }).finally(() => loading.value = false) }
@@ -207,6 +211,7 @@ async function openDesigner(d, formId, isPub) {
   const [m, w] = await Promise.all([publishedForms().then(r => r.data.filter(x => x.kind === 'master')), startable().then(r => r.data).catch(() => [])])
   dictTypes.value = (await dictTypeOptions().catch(() => ({ data: [] }))).data || []
   masters.value = m; flows.value = w; open.value = true
+  menuDirs.value = (await formMenuDirs().catch(() => ({ data: [] }))).data
 }
 function create() { const d = blankDef(); d.fields.push({ name: 'name', label: '名稱', type: 'string', required: true, inList: true, inSearch: true, searchMode: 'like', inForm: true }); d.titleField = 'name'; openDesigner(d, null, false) }
 async function edit(row) { const r = (await getForm(row.formId)).data; openDesigner(r.form, r.formId, r.published) }
@@ -233,6 +238,7 @@ function payload() {
   if (d.kind !== 'detail') d.parentCode = null
   if (d.kind === 'detail') d.workflowCode = null
   if (!d.workflowCode) d.workflowCode = null
+  if (d.kind === 'detail' || !d.menuParentId) d.menuParentId = null
   return d
 }
 async function check() {

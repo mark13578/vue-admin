@@ -748,4 +748,37 @@ public class DynamicTests : IClassFixture<ApiFactory>, IDisposable
             try { Directory.Delete(root, true); } catch (IOException) { }
         }
     }
+
+    // ================================================================ 選單掛載目錄
+    [Fact]
+    public async Task Form_menus_can_be_mounted_under_a_chosen_directory_and_moved_later()
+    {
+        var (app, admin) = await Start();
+        var dirs = (await J(await admin.GetAsync("/dyn/form/menuDirs"))).GetProperty("data").EnumerateArray().ToList();
+        Assert.Contains(dirs, d => d.GetProperty("name").GetString()!.Contains("自訂表單"));
+        var sys = dirs.First(d => d.GetProperty("name").GetString() == "系統管理").GetProperty("id").GetInt64();
+        var dyn = dirs.First(d => d.GetProperty("name").GetString() == "自訂表單").GetProperty("id").GetInt64();
+
+        async Task<long> ParentOf(string code)
+        {
+            using var scope = app.Services.CreateScope();
+            var core = scope.ServiceProvider.GetRequiredService<MarkKe.Data.MarkKeDbContext>();
+            return await core.SysMenus.Where(m => m.Perms == $"dyn:{code}:list").Select(m => m.ParentId).SingleAsync();
+        }
+
+        Assert.Contains("不存在", await Err(await admin.PostAsync($"/dyn/form/{await Design(admin, new { code = Code("mnx"), name = "壞", kind = "single", menuParentId = 987654, fields = new object[] { F("a", "甲") } }, publish: false)}/publish", null)));
+
+        var code = Code("mnt");
+        var id = await Design(admin, new { code, name = "掛載", kind = "single", menuParentId = sys, fields = new object[] { F("a", "甲") } });
+        Assert.Equal(sys, await ParentOf(code));
+
+        // 沒選 = 預設目錄；改選後再發布會搬過去
+        var other = Code("mnd");
+        await Design(admin, new { code = other, name = "預設", kind = "single", fields = new object[] { F("a", "甲") } });
+        Assert.Equal(dyn, await ParentOf(other));
+        await Design(admin, new { code, name = "掛載", kind = "single", menuParentId = (long?)null, fields = new object[] { F("a", "甲") } });
+        Assert.Equal(dyn, await ParentOf(code));
+        await Design(admin, new { code, name = "掛載", kind = "single", menuParentId = sys, fields = new object[] { F("a", "甲") } });
+        Assert.Equal(sys, await ParentOf(code));
+    }
 }

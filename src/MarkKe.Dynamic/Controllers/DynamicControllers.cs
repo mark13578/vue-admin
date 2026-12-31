@@ -47,6 +47,12 @@ public class DynFormController : DynBase
     public async Task<IActionResult> Published()
         => Ok(AjaxResult.Success("操作成功", await _db.Forms.AsNoTracking().Where(f => f.Status == "1").OrderBy(f => f.Code).Select(f => new { f.Code, f.Name, f.Kind }).ToListAsync()));
 
+    /// <summary>可選的選單目錄（含階層名稱），表單的選單可掛在其中之一。</summary>
+    [RequirePermission("dyn:form:list")]
+    [HttpGet("menuDirs")]
+    public async Task<IActionResult> MenuDirs([FromServices] MarkKe.Data.MarkKeDbContext core)
+        => Ok(AjaxResult.Success("操作成功", await DynamicMenus.DirectoriesAsync(core, HttpContext.RequestAborted)));
+
     [RequirePermission("dyn:form:list")]
     [HttpGet("{id:long}")]
     public async Task<IActionResult> Get(long id)

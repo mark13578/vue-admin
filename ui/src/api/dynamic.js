@@ -2,6 +2,7 @@ import request from '@/utils/request'
 
 // 設計器
 export function listForms(query) { return request({ url: '/dyn/form/list', method: 'get', params: query }) }
+export function formMenuDirs() { return request({ url: '/dyn/form/menuDirs', method: 'get' }) }
 export function publishedForms() { return request({ url: '/dyn/form/published', method: 'get' }) }
 export function getForm(id) { return request({ url: '/dyn/form/' + id, method: 'get' }) }
 export function saveForm(data) { return request({ url: '/dyn/form', method: 'post', data }) }

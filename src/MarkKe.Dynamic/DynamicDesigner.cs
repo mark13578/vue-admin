@@ -56,10 +56,13 @@ public class DynamicDesigner
         var errs = await CheckAsync(def, f, ct);
         if (errs.Count > 0) throw new ServiceException("設計有問題，無法發布：" + string.Join("；", errs));
 
+        if (def.MenuParentId is { } mp && def.Kind != FormKinds.Detail && !await _core.SysMenus.AnyAsync(m => m.MenuId == mp && m.MenuType == "M", ct))
+            throw new ServiceException("選定的選單目錄不存在或不是目錄，請重新選擇");
+        var previous = f.PublishedJson is null ? null : FormDef.Parse(f.PublishedJson);
         await _store.EnsureTableAsync(def, f.TableName, ct);
         f.PublishedJson = def.ToJson(); f.Status = "1"; f.PublishTime = DateTime.UtcNow;
         await _db.SaveChangesAsync(ct);
-        await DynamicMenus.EnsureAsync(_core, def, ct);
+        await DynamicMenus.EnsureAsync(_core, def, previous, ct);
     }
 
     /// <summary>刪除表單設計。已發布的預設保留資料表（資料不會不見）；<paramref name="dropData"/> 為 true 才一併刪除資料表。</summary>
@@ -84,12 +87,27 @@ public static class DynamicMenus
     private static async Task<long> DirectoryIdAsync(MarkKeDbContext core, CancellationToken ct)
         => await core.SysMenus.Where(m => m.ParentId == 0 && m.MenuType == "M" && m.Path == DirectoryPath).Select(m => m.MenuId).FirstOrDefaultAsync(ct);
 
-    public static async Task EnsureAsync(MarkKeDbContext core, FormDef def, CancellationToken ct)
+    /// <summary>目錄清單（含階層路徑名稱），供設計器選擇選單掛載位置。</summary>
+    public static async Task<List<object>> DirectoriesAsync(MarkKeDbContext core, CancellationToken ct)
+    {
+        var all = await core.SysMenus.AsNoTracking().Where(m => m.MenuType == "M" && m.Status == "0").OrderBy(m => m.ParentId).ThenBy(m => m.OrderNum).Select(m => new { m.MenuId, m.MenuName, m.ParentId }).ToListAsync(ct);
+        var byId = all.ToDictionary(m => m.MenuId);
+        string Path(long id, int depth = 0) => byId.TryGetValue(id, out var m) && depth < 8 ? (m.ParentId != 0 && byId.ContainsKey(m.ParentId) ? Path(m.ParentId, depth + 1) + " / " : "") + m.MenuName : "";
+        return all.Select(m => (object)new { id = m.MenuId, name = Path(m.MenuId) }).OrderBy(x => ((dynamic)x).name).ToList();
+    }
+
+    public static async Task EnsureAsync(MarkKeDbContext core, FormDef def, FormDef? previous, CancellationToken ct)
     {
         if (def.Kind == FormKinds.Detail) return;                 // 明細表沒有自己的頁面，跟著主表
-        var dir = await DirectoryIdAsync(core, ct);
+        var dir = def.MenuParentId ?? await DirectoryIdAsync(core, ct);
         if (dir == 0) return;
         var p = $"dyn:{def.Code}:";
+        // 已發布過、且掛載目錄有改：把頁面選單搬到新目錄（按鈕跟著頁面走）；沒改就不動，保留管理員在選單管理的調整
+        if (previous is not null && previous.MenuParentId != def.MenuParentId)
+        {
+            var page = await core.SysMenus.FirstOrDefaultAsync(m => m.MenuType == "C" && m.Perms == p + "list", ct);
+            if (page is not null && page.ParentId != dir) { page.ParentId = dir; await core.SaveChangesAsync(ct); }
+        }
         var buttons = new List<ExtensionMenu>
         {
             new() { Name = "新增", Type = "F", Perms = p + "add", Order = 1 }, new() { Name = "修改", Type = "F", Perms = p + "edit", Order = 2 },

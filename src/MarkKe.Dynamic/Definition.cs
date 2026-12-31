@@ -90,6 +90,8 @@ public class FormDef
     public string? TitleField { get; set; }
     public string? WorkflowCode { get; set; }
     public string Icon { get; set; } = "form";
+    /// <summary>選單要掛在哪個目錄（選單編號，必須是目錄）；空白 = 預設的「自訂表單」目錄。</summary>
+    public long? MenuParentId { get; set; }
     public string? Remark { get; set; }
     public List<FieldDef> Fields { get; set; } = new();
     public List<RuleDef> Rules { get; set; } = new();
