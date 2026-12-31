@@ -150,6 +150,15 @@ public class DynDataController : DynBase
         return Ok(AjaxResult.Success());
     }
 
+    /// <summary>送去簽核（表單要綁定簽核流程）。回傳簽核單號。</summary>
+    [Log(Title = "自訂表單送簽", BusinessType = BusinessType.Update)]
+    [HttpPost("{id:long}/submit")]
+    public async Task<IActionResult> Submit(string code, long id)
+    {
+        Need($"dyn:{code}:submit");
+        return Ok(AjaxResult.Success("操作成功", new { instanceId = await _svc.SubmitAsync(code, id, Me ?? throw new ServiceException("未登入"), HttpContext.RequestAborted) }));
+    }
+
     [Log(Title = "自訂表單動作", BusinessType = BusinessType.Update)]
     [HttpPost("{id:long}/action/{key}")]
     public async Task<IActionResult> Action(string code, long id, string key)

@@ -309,4 +309,82 @@ public class DynamicTests : IClassFixture<ApiFactory>, IDisposable
         Assert.Equal("pong:甲", (await J(await admin.PostAsync($"/dyn/data/hooked/{id}/action/ping", null))).GetProperty("data").GetString());
         Assert.Contains("找不到", await Err(await admin.PostAsync($"/dyn/data/hooked/{id}/action/nope", null)));
     }
+
+    // ================================================================ 綁定簽核流程
+    [Fact]
+    public async Task Bound_workflow_submits_rows_locks_them_and_writes_the_result_back()
+    {
+        var (app, admin) = await Start();
+        long approver;
+        using (var scope = app.Services.CreateScope())
+        {
+            var core = scope.ServiceProvider.GetRequiredService<MarkKeDbContext>();
+            var u = new MarkKe.Data.Entities.SysUser { UserName = Code("dynappr"), NickName = "簽核人", DeptId = 103, Status = "0", DelFlag = "0", Password = "x", UserType = "00" };
+            core.SysUsers.Add(u); await core.SaveChangesAsync(); approver = u.UserId;
+        }
+        var flow = Code("dynflow");
+        var graph = new { nodes = new object[] { new { id = "s", type = "start" }, new { id = "a", type = "approval", name = "主管", mode = "all", approvers = new[] { new { type = "user", userId = approver } } }, new { id = "e", type = "end" } },
+                          edges = new object[] { new { from = "s", to = "a" }, new { from = "a", to = "e" } } };
+        var did = (await J(await admin.PostAsJsonAsync("/wf/definition", new { code = flow, name = "表單簽核", graph }))).GetProperty("data").GetProperty("definitionId").GetInt64();
+        await admin.PostAsync($"/wf/definition/{did}/publish", null);
+
+        var code = Code("leave");
+        await Design(admin, new
+        {
+            code, name = "請假單", kind = "single", titleField = "who", workflowCode = flow,
+            fields = new object[] { F("who", "姓名", "string", new { required = true }), F("days", "天數", "int"), F("result", "結果", "string", new { readOnly = true }) },
+            rules = new object[] { new { on = "afterApproved", name = "標記通過", action = "setField", field = "result", value = "{{who}} 的假已核准" } }
+        });
+        async Task<JsonElement> Row(long id) => (await J(await admin.GetAsync($"/dyn/data/{code}/{id}"))).GetProperty("data");
+        async Task<long> Add(string who) => (await J(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { who, days = 3 }))).GetProperty("data").GetProperty("id").GetInt64();
+
+        var a = await Add("小明");
+        var sub = await J(await admin.PostAsync($"/dyn/data/{code}/{a}/submit", null));
+        Assert.Equal(200, sub.GetProperty("code").GetInt32());
+        var instId = sub.GetProperty("data").GetProperty("instanceId").GetInt64();
+        Assert.Equal("running", (await Row(a)).GetProperty("wf_status").GetString());
+        Assert.Equal(instId, (await Row(a)).GetProperty("wf_instance_id").GetInt64());
+
+        // 簽核中：不能改、不能刪、不能重複送
+        Assert.Contains("簽核中", await Err(await admin.PutAsJsonAsync($"/dyn/data/{code}/{a}", new { who = "改名" })));
+        Assert.Contains("簽核中", await Err(await admin.DeleteAsync($"/dyn/data/{code}/{a}")));
+        Assert.Contains("簽核中", await Err(await admin.PostAsync($"/dyn/data/{code}/{a}/submit", null)));
+
+        // 簽核單的表單資料帶著欄位值，業務編號指回這筆資料
+        using (var scope = app.Services.CreateScope())
+        {
+            var wfdb = scope.ServiceProvider.GetRequiredService<MarkKe.Workflow.WorkflowDbContext>();
+            var inst = await wfdb.Instances.AsNoTracking().FirstAsync(i => i.InstanceId == instId);
+            Assert.Equal($"dyn:{code}:{a}", inst.BusinessKey);
+            Assert.Contains("\"days\":3", inst.DataJson);
+            Assert.Equal("請假單：小明", inst.Title);
+
+            var wf = scope.ServiceProvider.GetRequiredService<MarkKe.Workflow.IWorkflowService>();
+            var task = await wfdb.Tasks.AsNoTracking().FirstAsync(x => x.InstanceId == instId && x.Status == "pending");
+            await wf.ActAsync(task.TaskId, approver, new MarkKe.Workflow.TaskActionRequest { Action = "approve" });
+        }
+        var done = await Row(a);
+        Assert.Equal("approved", done.GetProperty("wf_status").GetString());
+        Assert.Equal("小明 的假已核准", done.GetProperty("result").GetString());               // 核准後規則把欄位寫回
+        Assert.Contains("簽核中或已核准", await Err(await admin.PutAsJsonAsync($"/dyn/data/{code}/{a}", new { who = "改名" })));
+
+        // 否決與撤回後可以修改並重新送出
+        var b = await Add("小華");
+        var instB = (await J(await admin.PostAsync($"/dyn/data/{code}/{b}/submit", null))).GetProperty("data").GetProperty("instanceId").GetInt64();
+        using (var scope = app.Services.CreateScope())
+        {
+            var wf = scope.ServiceProvider.GetRequiredService<MarkKe.Workflow.IWorkflowService>();
+            await wf.WithdrawAsync(instB, 1, "不請了");
+        }
+        Assert.Equal("withdrawn", (await Row(b)).GetProperty("wf_status").GetString());
+        Assert.Equal(200, (await J(await admin.PutAsJsonAsync($"/dyn/data/{code}/{b}", new { who = "小華", days = 5 }))).GetProperty("code").GetInt32());
+        Assert.Equal(200, (await J(await admin.PostAsync($"/dyn/data/{code}/{b}/submit", null))).GetProperty("code").GetInt32());
+        Assert.Equal("running", (await Row(b)).GetProperty("wf_status").GetString());
+
+        // 沒綁定流程的表單不能送簽
+        var plain = Code("plain");
+        await Design(admin, new { code = plain, name = "一般", kind = "single", fields = new object[] { F("a", "甲") } });
+        var pid = (await J(await admin.PostAsJsonAsync($"/dyn/data/{plain}", new { a = "x" }))).GetProperty("data").GetProperty("id").GetInt64();
+        Assert.Contains("沒有綁定", await Err(await admin.PostAsync($"/dyn/data/{plain}/{pid}/submit", null)));
+    }
 }

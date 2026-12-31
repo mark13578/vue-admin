@@ -1,0 +1,23 @@
+import request from '@/utils/request'
+
+// 設計器
+export function listForms(query) { return request({ url: '/dyn/form/list', method: 'get', params: query }) }
+export function publishedForms() { return request({ url: '/dyn/form/published', method: 'get' }) }
+export function getForm(id) { return request({ url: '/dyn/form/' + id, method: 'get' }) }
+export function saveForm(data) { return request({ url: '/dyn/form', method: 'post', data }) }
+export function validateForm(data) { return request({ url: '/dyn/form/validate', method: 'post', data }) }
+export function publishForm(id) { return request({ url: `/dyn/form/${id}/publish`, method: 'post' }) }
+export function exportForm(id) { return request({ url: `/dyn/form/${id}/export`, method: 'get' }) }
+export function delForm(id, dropData) { return request({ url: `/dyn/form/${id}`, method: 'delete', params: { dropData } }) }
+
+// 執行期資料
+export const dyn = code => ({
+  meta: () => request({ url: `/dyn/data/${code}/meta`, method: 'get' }),
+  list: query => request({ url: `/dyn/data/${code}/list`, method: 'get', params: query }),
+  get: id => request({ url: `/dyn/data/${code}/${id}`, method: 'get' }),
+  add: data => request({ url: `/dyn/data/${code}`, method: 'post', data }),
+  update: (id, data) => request({ url: `/dyn/data/${code}/${id}`, method: 'put', data }),
+  remove: ids => request({ url: `/dyn/data/${code}/${ids}`, method: 'delete' }),
+  submit: id => request({ url: `/dyn/data/${code}/${id}/submit`, method: 'post' }),
+  action: (id, key) => request({ url: `/dyn/data/${code}/${id}/action/${key}`, method: 'post' })
+})
