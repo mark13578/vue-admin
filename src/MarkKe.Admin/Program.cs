@@ -116,6 +116,7 @@ app.UseStaticFiles(new StaticFileOptions
 
 if (hostFrontend)
 {
+    var publicPrefixes = app.Services.GetServices<PublicPathPrefix>().Select(x => x.Prefix).ToArray();
     app.UseDefaultFiles();
     app.UseStaticFiles();
 
@@ -125,7 +126,8 @@ if (hostFrontend)
     app.Use(async (context, next) =>
     {
         var path = context.Request.Path;
-        var isInfra = path.StartsWithSegments("/health") || path.StartsWithSegments("/swagger") || path.StartsWithSegments("/swagger-ui");
+        var isInfra = path.StartsWithSegments("/health") || path.StartsWithSegments("/swagger") || path.StartsWithSegments("/swagger-ui")
+                      || publicPrefixes.Any(p => path.StartsWithSegments(p));      // 模組公開的頁面（例如 /blog）不交給前端
         if (context.Request.PathBase.HasValue || isInfra) { await next(); return; }
 
         if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method) || Path.HasExtension(path.Value))

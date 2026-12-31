@@ -22,6 +22,13 @@
 
 ## 2026-12-31
 
+### 部落格（選用擴充模組 `extensions/MarkKe.Blog`）
+- 後台「部落格」選單：文章（Markdown、即時預覽、分類、標籤、置頂、草稿／發布）、分類、標籤、留言審核。每個租戶一份獨立的部落格，刪除租戶時一併清除。
+- 前台免登入公開頁面 `/blog/{租戶代碼}`：列表（搜尋、分類、標籤、分頁）、文章與留言、RSS；伺服器端產生 HTML。
+- 核心新增 `PublicPathPrefix`：模組可登記公開網址前綴，前端託管時不會被轉成 `index.html`。
+- 安全：Markdown 原始 HTML 關閉、危險連結改為 `#`；留言需審核（可設定）、同 IP 10 分鐘 5 則、蜜罐欄位、輸出編碼。
+- 部署：`dotnet build` 後把 `package/MarkKe.Blog` 資料夾複製到 `Extensions`。說明見 [docs/blog.md](docs/blog.md)。尚未做：隨筆、留言板、友情連結、所見即所得編輯器。
+
 ### 通知引擎（新模組 `MarkKe.Notify`）
 - 四個通道：Email（SMTP）、LINE Messaging API、微信公眾號（客服訊息與模板訊息、access_token 自動快取與過期重取）、站內信。每個租戶各自設定，機密欄位在後台遮蔽。
 - 開發人員用 `INotifier`：`PublishAsync`（發出事件，由後台規則決定誰收到）、`SendTemplateAsync`、`SendAsync`；發送失敗不丟例外，記錄在「發送紀錄」。擴充模組用 `AddNotifyEvent` 註冊事件。

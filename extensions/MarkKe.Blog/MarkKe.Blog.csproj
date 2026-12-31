@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 選用擴充模組：部落格（後台管理文章、分類、標籤、留言；前台公開頁面 /blog/{租戶代碼}）。說明見 docs/blog.md -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Markdig" Version="0.41.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\MarkKe.Common\MarkKe.Common.csproj"><Private>false</Private></ProjectReference>
+    <ProjectReference Include="..\..\src\MarkKe.Data\MarkKe.Data.csproj"><Private>false</Private></ProjectReference>
+    <ProjectReference Include="..\..\src\MarkKe.Framework\MarkKe.Framework.csproj"><Private>false</Private></ProjectReference>
+  </ItemGroup>
+
+  <!-- 建置後產出可直接部署的資料夾：bin/<設定>/net10.0/package/MarkKe.Blog/（只含本模組與它自己的相依套件 Markdig，核心的 .dll 不重複放）。
+       整個資料夾複製到安裝目錄的 Extensions 下即可。 -->
+  <Target Name="PackageExtension" AfterTargets="Build">
+    <ItemGroup>
+      <PackageFiles Include="$(OutDir)MarkKe.Blog.dll" />
+      <PackageFiles Include="@(ResolvedCompileFileDefinitions)" Condition="'%(Filename)%(Extension)' == 'Markdig.dll'" />
+    </ItemGroup>
+    <Copy SourceFiles="@(PackageFiles)" DestinationFolder="$(OutDir)package\MarkKe.Blog" />
+  </Target>
+
+</Project>

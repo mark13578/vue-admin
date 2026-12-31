@@ -25,6 +25,7 @@
     <!-- 範例擴充模組只建置、不引用：測試時把它的 .dll 複製到 ext 資料夾，走真正的「從資料夾載入」流程 -->
     <ProjectReference Include="..\..\samples\MarkKe.Sample.Extension\MarkKe.Sample.Extension.csproj" ReferenceOutputAssembly="false" OutputItemType="SampleExtensionDll" />
     <ProjectReference Include="..\..\samples\MarkKe.Sample.Crm\MarkKe.Sample.Crm.csproj" ReferenceOutputAssembly="false" OutputItemType="SampleExtensionDll" />
+    <ProjectReference Include="..\..\extensions\MarkKe.Blog\MarkKe.Blog.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\..\src\MarkKe.Common\MarkKe.Common.csproj" />
     <ProjectReference Include="..\..\src\MarkKe.Data\MarkKe.Data.csproj" />
     <ProjectReference Include="..\..\src\MarkKe.Framework\MarkKe.Framework.csproj" />
@@ -34,6 +35,11 @@
 
   <Target Name="CopySampleExtension" AfterTargets="Build">
     <Copy SourceFiles="@(SampleExtensionDll)" DestinationFolder="$(OutDir)ext" />
+    <!-- 部落格模組帶有自己的相依套件（Markdig），整組放進獨立資料夾，模擬實際部署 -->
+    <ItemGroup>
+      <BlogFiles Include="..\..\extensions\MarkKe.Blog\bin\$(Configuration)\net10.0\package\MarkKe.Blog\*.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(BlogFiles)" DestinationFolder="$(OutDir)ext-blog\MarkKe.Blog" />
   </Target>
 
 </Project>

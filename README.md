@@ -141,6 +141,10 @@ $env:Cache__RedisConnection="localhost:6379"
 
 客製功能做成獨立 `.dll`，放進安裝資料夾的 `Extensions`，重新啟動即自動載入，不用改核心程式，也不會被升級覆蓋。前端客製頁面放 `ui/src/views/custom/`。範例與教學（做一個客戶管理模組）見 [docs/extensions-tutorial.md](docs/extensions-tutorial.md)，規則與參考見 [docs/extensions.md](docs/extensions.md)。
 
+## 部落格（選用）
+
+`extensions/MarkKe.Blog` 是選用的擴充模組：後台管理文章（Markdown）、分類、標籤與留言審核，前台是免登入的公開頁面 `/blog/{租戶代碼}`，每個租戶各有一份。安裝方式、安全規則與限制見 [docs/blog.md](docs/blog.md)。
+
 ## 通知引擎
 
 核心內建 Email、LINE、微信公眾號、站內信四個通道。開發人員注入 `INotifier` 一行就能發通知；管理者在「通知中心」自己設定範本，以及「什麼事件、誰、用哪個通道收到」。每個租戶各自設定通道金鑰。LINE／微信可由使用者用綁定碼自助綁定。用法、各通道設定與限制見 [docs/notify.md](docs/notify.md)。

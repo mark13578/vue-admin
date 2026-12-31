@@ -9,6 +9,9 @@
     <Project Path="src/MarkKe.Quartz/MarkKe.Quartz.csproj" />
     <Project Path="src/MarkKe.System/MarkKe.System.csproj" />
   </Folder>
+  <Folder Name="/extensions/">
+    <Project Path="extensions/MarkKe.Blog/MarkKe.Blog.csproj" />
+  </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/MarkKe.Sample.Crm/MarkKe.Sample.Crm.csproj" />
     <Project Path="samples/MarkKe.Sample.Extension/MarkKe.Sample.Extension.csproj" />
