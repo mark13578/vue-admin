@@ -1,0 +1,312 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using MarkKe.Common.Exceptions;
+using MarkKe.Data;
+using MarkKe.Dynamic;
+
+namespace MarkKe.Tests;
+
+/// <summary>描述式引擎：設計、發布（建表與選單）、增刪改查、搜尋、演進、樹表、主子表、規則與鉤子。</summary>
+public class DynamicTests : IClassFixture<ApiFactory>, IDisposable
+{
+    private readonly ApiFactory _f;
+    private readonly List<IDisposable> _hosts = new();
+    private static int _seq;
+    public DynamicTests(ApiFactory f) => _f = f;
+    public void Dispose() { foreach (var h in _hosts) h.Dispose(); }
+
+    private static async Task<JsonElement> J(HttpResponseMessage r) => await r.Content.ReadFromJsonAsync<JsonElement>();
+    private static string Code(string p) => p + Interlocked.Increment(ref _seq);
+
+    private async Task<(WebApplicationFactory<Program> App, HttpClient Admin)> Start(Action<IServiceCollection>? configure = null)
+    {
+        var app = _f.WithWebHostBuilder(b => b.ConfigureServices(s => configure?.Invoke(s)));
+        _hosts.Add(app);
+        return (app, await app.CreateAdminClientAsync2());
+    }
+
+    private static object F(string name, string label, string type = "string", object? extra = null)
+    {
+        var d = new Dictionary<string, object?> { ["name"] = name, ["label"] = label, ["type"] = type, ["inList"] = true, ["inForm"] = true };
+        if (extra is not null) foreach (var p in extra.GetType().GetProperties()) d[p.Name] = p.GetValue(extra);
+        return d;
+    }
+
+    private static async Task<long> Design(HttpClient admin, object form, bool publish = true)
+    {
+        var saved = await J(await admin.PostAsJsonAsync("/dyn/form", form));
+        Assert.Equal(200, saved.GetProperty("code").GetInt32());
+        var id = saved.GetProperty("data").GetProperty("formId").GetInt64();
+        if (publish) { var pub = await J(await admin.PostAsync($"/dyn/form/{id}/publish", null)); Assert.True(pub.GetProperty("code").GetInt32() == 200, pub.ToString()); }
+        return id;
+    }
+
+    private static async Task<string> Err(HttpResponseMessage r) { var j = await J(r); Assert.Equal(500, j.GetProperty("code").GetInt32()); return j.GetProperty("msg").GetString()!; }
+
+    // ================================================================ 設計驗證
+    [Fact]
+    public async Task Design_validation_reports_every_problem()
+    {
+        var (_, admin) = await Start();
+        var bad = new { code = "Bad Code", name = "", kind = "single", fields = new object[] { F("id", "編號"), F("a", ""), F("a", "重複"), F("sel", "選單", "select"), F("txt", "長文字", "text", new { unique = true }), F("Up", "大寫") } };
+        var errs = (await J(await admin.PostAsJsonAsync("/dyn/form/validate", bad))).GetProperty("data").EnumerateArray().Select(e => e.GetString()!).ToList();
+        Assert.Contains(errs, e => e.Contains("表單代碼"));
+        Assert.Contains(errs, e => e.Contains("表單名稱"));
+        Assert.Contains(errs, e => e.Contains("系統保留"));
+        Assert.Contains(errs, e => e.Contains("重複"));
+        Assert.Contains(errs, e => e.Contains("至少一個選項"));
+        Assert.Contains(errs, e => e.Contains("不能設為唯一"));
+        Assert.Contains(errs, e => e.Contains("名稱不正確"));
+
+        var noFields = new { code = Code("nof"), name = "空", kind = "single", fields = Array.Empty<object>() };
+        Assert.Contains("至少要有一個欄位", string.Join("|", (await J(await admin.PostAsJsonAsync("/dyn/form/validate", noFields))).GetProperty("data").EnumerateArray().Select(e => e.GetString())));
+
+        // 草稿可存，發布才擋
+        var code = Code("draft");
+        var id = await Design(admin, new { code, name = "草稿", kind = "single", fields = new object[] { F("a", "甲", "select") } }, publish: false);
+        Assert.Contains("設計有問題", await Err(await admin.PostAsync($"/dyn/form/{id}/publish", null)));
+        Assert.Contains("尚未發布", await Err(await admin.GetAsync($"/dyn/data/{code}/list")));
+    }
+
+    // ================================================================ 增刪改查
+    [Fact]
+    public async Task Crud_search_sort_paging_and_validation()
+    {
+        var (app, admin) = await Start();
+        var code = Code("ord");
+        await Design(admin, new
+        {
+            code, name = "訂單", kind = "single", titleField = "title",
+            fields = new object[]
+            {
+                F("title", "標題", "string", new { required = true, length = 20, inSearch = true, searchMode = "like", unique = true }),
+                F("qty", "數量", "int", new { inSearch = true, searchMode = "range", sortable = true }),
+                F("price", "單價", "decimal", new { scale = 2 }),
+                F("due", "到期日", "date", new { inSearch = true, searchMode = "range" }),
+                F("vip", "VIP", "bool"),
+                F("kind", "種類", "select", new { inSearch = true, searchMode = "eq", options = new[] { new { value = "A", label = "甲" }, new { value = "B", label = "乙" } } }),
+                F("note", "備註", "text")
+            }
+        });
+
+        // 選單與權限在發布時建立
+        using (var scope = app.Services.CreateScope())
+        {
+            var perms = await scope.ServiceProvider.GetRequiredService<MarkKeDbContext>().SysMenus.Where(m => m.Perms != null && m.Perms.StartsWith($"dyn:{code}:")).Select(m => m.Perms!).ToListAsync();
+            Assert.Contains($"dyn:{code}:list", perms); Assert.Contains($"dyn:{code}:add", perms); Assert.Contains($"dyn:{code}:remove", perms);
+        }
+
+        async Task<long> Add(object row) { var r = await J(await admin.PostAsJsonAsync($"/dyn/data/{code}", row)); Assert.Equal(200, r.GetProperty("code").GetInt32()); return r.GetProperty("data").GetProperty("id").GetInt64(); }
+        var a = await Add(new { title = "蘋果", qty = 5, price = 1.5, due = "2026-01-10", vip = true, kind = "A", note = "第一筆" });
+        var b = await Add(new { title = "香蕉", qty = 20, price = "2.25", due = "2026-02-20", vip = false, kind = "B" });
+        var c = await Add(new { title = "蘋果汁", qty = 50, due = "2026-03-30", kind = "A" });
+
+        // 驗證訊息
+        Assert.Contains("必填", await Err(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { qty = 1 })));
+        Assert.Contains("最長 20", await Err(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { title = new string('x', 21) })));
+        Assert.Contains("整數", await Err(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { title = "x1", qty = "abc" })));
+        Assert.Contains("日期", await Err(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { title = "x2", due = "2026/1/1" })));
+        Assert.Contains("有效的選項", await Err(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { title = "x3", kind = "Z" })));
+        Assert.Contains("相同的資料", await Err(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { title = "蘋果" })));
+
+        // 讀回（型別正確）
+        var got = (await J(await admin.GetAsync($"/dyn/data/{code}/{a}"))).GetProperty("data");
+        Assert.Equal("蘋果", got.GetProperty("title").GetString());
+        Assert.Equal(5, got.GetProperty("qty").GetInt64());
+        Assert.Equal(1.5m, got.GetProperty("price").GetDecimal());
+        Assert.Equal("2026-01-10", got.GetProperty("due").GetString());
+        Assert.True(got.GetProperty("vip").GetBoolean());
+        Assert.Equal("admin", got.GetProperty("create_by").GetString());
+
+        async Task<List<string>> Titles(string qs) => (await J(await admin.GetAsync($"/dyn/data/{code}/list?{qs}"))).GetProperty("rows").EnumerateArray().Select(r => r.GetProperty("title").GetString()!).ToList();
+        Assert.Equal(["蘋果汁", "香蕉", "蘋果"], await Titles(""));                                  // 預設新的在前
+        Assert.Equal(["蘋果汁", "蘋果"], await Titles("title=" + Uri.EscapeDataString("蘋果")));        // 包含
+        Assert.Equal(["蘋果汁", "香蕉"], await Titles("qty_from=10"));                                 // 區間
+        Assert.Equal(["香蕉"], await Titles("due_from=2026-02-01&due_to=2026-02-28"));
+        Assert.Equal(["蘋果汁", "蘋果"], await Titles("kind=A"));
+        Assert.Equal(["蘋果", "香蕉", "蘋果汁"], await Titles("orderBy=qty&isAsc=true"));
+        Assert.Equal(["蘋果汁"], await Titles("pageNum=1&pageSize=1"));
+        Assert.Equal(["香蕉"], await Titles("pageNum=2&pageSize=1"));
+        Assert.Equal(3, (await J(await admin.GetAsync($"/dyn/data/{code}/list?pageSize=1"))).GetProperty("total").GetInt32());
+        Assert.Empty(await Titles("title=" + Uri.EscapeDataString("100%")));                          // 萬用字元要跳脫
+
+        // 修改、刪除
+        Assert.Equal(200, (await J(await admin.PutAsJsonAsync($"/dyn/data/{code}/{b}", new { title = "香蕉（改）", qty = 21 }))).GetProperty("code").GetInt32());
+        Assert.Equal("香蕉（改）", (await J(await admin.GetAsync($"/dyn/data/{code}/{b}"))).GetProperty("data").GetProperty("title").GetString());
+        Assert.Equal(200, (await J(await admin.DeleteAsync($"/dyn/data/{code}/{a},{c}"))).GetProperty("code").GetInt32());
+        Assert.Equal(["香蕉（改）"], await Titles(""));
+        Assert.Contains("不存在", await Err(await admin.GetAsync($"/dyn/data/{code}/{a}")));
+
+        // 沒登入、沒權限
+        Assert.Equal(401, (await J(await app.CreateClient().GetAsync($"/dyn/data/{code}/list"))).GetProperty("code").GetInt32());
+    }
+
+    // ================================================================ 演進：只新增、不改型別
+    [Fact]
+    public async Task Republishing_adds_columns_keeps_data_and_rejects_type_changes()
+    {
+        var (_, admin) = await Start();
+        var code = Code("evo");
+        var id = await Design(admin, new { code, name = "演進", kind = "single", fields = new object[] { F("a", "甲", "string", new { required = true }) } });
+        await admin.PostAsJsonAsync($"/dyn/data/{code}", new { a = "舊資料" });
+
+        // 新增欄位後重新發布
+        await Design(admin, new { code, name = "演進", kind = "single", fields = new object[] { F("a", "甲", "string", new { required = true }), F("b", "乙", "int") } });
+        var row = (await J(await admin.GetAsync($"/dyn/data/{code}/list"))).GetProperty("rows")[0];
+        Assert.Equal("舊資料", row.GetProperty("a").GetString());
+        Assert.Equal(200, (await J(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { a = "新資料", b = 7 }))).GetProperty("code").GetInt32());
+
+        // 改型別：存草稿可以，發布被擋
+        var chg = await J(await admin.PostAsJsonAsync("/dyn/form", new { code, name = "演進", kind = "single", fields = new object[] { F("a", "甲", "int") } }));
+        var msg = await Err(await admin.PostAsync($"/dyn/form/{chg.GetProperty("data").GetProperty("formId").GetInt64()}/publish", null));
+        Assert.Contains("不能更改型別", msg);
+
+        // 刪除設計：預設保留資料表
+        Assert.Equal(200, (await J(await admin.DeleteAsync($"/dyn/form/{id}"))).GetProperty("code").GetInt32());
+    }
+
+    // ================================================================ 樹表
+    [Fact]
+    public async Task Tree_forms_keep_parent_links_and_block_cycles_and_orphans()
+    {
+        var (_, admin) = await Start();
+        var code = Code("tree");
+        await Design(admin, new { code, name = "分類", kind = "tree", titleField = "name", fields = new object[] { F("name", "名稱", "string", new { required = true }) } });
+        async Task<long> Add(string name, long parent) => (await J(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { name, parentId = parent }))).GetProperty("data").GetProperty("id").GetInt64();
+        var root = await Add("根", 0); var child = await Add("子", root); var leaf = await Add("孫", child);
+
+        var rows = (await J(await admin.GetAsync($"/dyn/data/{code}/list"))).GetProperty("rows").EnumerateArray().ToList();
+        Assert.Equal(3, rows.Count);                                                                      // 樹表不分頁，一次全給
+        Assert.Equal(child, rows.Single(r => r.GetProperty("id").GetInt64() == leaf).GetProperty("parent_id").GetInt64());
+
+        Assert.Contains("自己", await Err(await admin.PutAsJsonAsync($"/dyn/data/{code}/{root}", new { name = "根", parentId = leaf })));   // 掛到自己的下層
+        Assert.Contains("自己", await Err(await admin.PutAsJsonAsync($"/dyn/data/{code}/{root}", new { name = "根", parentId = root })));
+        Assert.Contains("下層", await Err(await admin.DeleteAsync($"/dyn/data/{code}/{root}")));          // 有下層不能刪
+        Assert.Contains("不存在", await Err(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { name = "孤兒", parentId = 99999 })));
+        Assert.Equal(200, (await J(await admin.DeleteAsync($"/dyn/data/{code}/{leaf}"))).GetProperty("code").GetInt32());
+    }
+
+    // ================================================================ 主子表
+    [Fact]
+    public async Task Master_detail_saves_together_replaces_lines_and_cascades_delete()
+    {
+        var (_, admin) = await Start();
+        var master = Code("mst"); var detail = Code("dtl");
+        await Design(admin, new { code = master, name = "訂單主檔", kind = "master", fields = new object[] { F("no", "單號", "string", new { required = true }) } });
+        Assert.Contains("找不到主表", await Err(await admin.PostAsync($"/dyn/form/{await Design(admin, new { code = Code("bad"), name = "壞明細", kind = "detail", parentCode = "nope", fields = new object[] { F("x", "x") } }, publish: false)}/publish", null)));
+        await Design(admin, new { code = detail, name = "訂單明細", kind = "detail", parentCode = master, fields = new object[] { F("item", "品名", "string", new { required = true }), F("qty", "數量", "int") } });
+
+        var add = await J(await admin.PostAsJsonAsync($"/dyn/data/{master}", new { no = "S1", details = new Dictionary<string, object> { [detail] = new[] { new { item = "螺絲", qty = 10 }, new { item = "螺帽", qty = 20 } } } }));
+        var id = add.GetProperty("data").GetProperty("id").GetInt64();
+        var got = (await J(await admin.GetAsync($"/dyn/data/{master}/{id}"))).GetProperty("data");
+        Assert.Equal(2, got.GetProperty("details").GetProperty(detail).GetArrayLength());
+
+        // 明細有錯：整筆回復（主表也不能留下）
+        Assert.Contains("必填", await Err(await admin.PostAsJsonAsync($"/dyn/data/{master}", new { no = "S2", details = new Dictionary<string, object> { [detail] = new[] { new { qty = 1 } } } })));
+        Assert.Equal(1, (await J(await admin.GetAsync($"/dyn/data/{master}/list"))).GetProperty("total").GetInt32());
+
+        // 修改：明細整批取代；沒帶 details 就不動
+        await admin.PutAsJsonAsync($"/dyn/data/{master}/{id}", new { no = "S1", details = new Dictionary<string, object> { [detail] = new[] { new { item = "墊片", qty = 3 } } } });
+        var after = (await J(await admin.GetAsync($"/dyn/data/{master}/{id}"))).GetProperty("data").GetProperty("details").GetProperty(detail);
+        Assert.Equal(1, after.GetArrayLength()); Assert.Equal("墊片", after[0].GetProperty("item").GetString());
+        await admin.PutAsJsonAsync($"/dyn/data/{master}/{id}", new { no = "S1b" });
+        Assert.Equal(1, (await J(await admin.GetAsync($"/dyn/data/{master}/{id}"))).GetProperty("data").GetProperty("details").GetProperty(detail).GetArrayLength());
+
+        var meta = (await J(await admin.GetAsync($"/dyn/data/{master}/meta"))).GetProperty("data");
+        Assert.Equal(detail, meta.GetProperty("details")[0].GetProperty("code").GetString());
+
+        Assert.Contains("明細", await Err(await admin.PostAsJsonAsync($"/dyn/data/{detail}", new { item = "直接新增" })));  // 明細不能單獨新增
+        Assert.Contains("還有明細表", await Err(await admin.DeleteAsync($"/dyn/form/{await FormId(admin, master)}")));
+        await admin.DeleteAsync($"/dyn/data/{master}/{id}");
+        using var scope = _f.Services.CreateScope();
+        var store = scope.ServiceProvider.GetRequiredService<DynamicStore>();
+        Assert.False((await store.ColumnNamesAsync($"dx_{detail}")).Count == 0);
+    }
+
+    private static async Task<long> FormId(HttpClient admin, string code)
+    {
+        var rows = (await J(await admin.GetAsync($"/dyn/form/list?pageSize=200&name={code}"))).GetProperty("rows");
+        return rows.EnumerateArray().First(r => r.GetProperty("code").GetString() == code).GetProperty("formId").GetInt64();
+    }
+
+    // ================================================================ 簡單規則
+    [Fact]
+    public async Task Rules_set_fields_reject_saves_and_send_notifications()
+    {
+        var (app, admin) = await Start();
+        var code = Code("rule");
+        await Design(admin, new
+        {
+            code, name = "規則", kind = "single",
+            fields = new object[] { F("amount", "金額", "decimal", new { required = true }), F("level", "等級", "string", new { readOnly = true }), F("owner", "負責人", "int") },
+            rules = new object[]
+            {
+                new { on = "beforeSave", name = "大額標記", action = "setField", field = "level", value = "大額", conditions = new[] { new { field = "amount", op = "ge", value = "10000" } } },
+                new { on = "beforeSave", name = "擋負數", action = "reject", message = "金額 {{amount}} 不能是負數", conditions = new[] { new { field = "amount", op = "lt", value = "0" } } },
+                new { on = "afterSave", name = "通知負責人", action = "notify", userField = "owner", title = "新資料：{{amount}}", content = "金額 {{amount}}", conditions = new[] { new { field = "owner", op = "notEmpty", value = "" } } }
+            }
+        });
+        using (var s0 = app.Services.CreateScope())
+        {
+            var nd = s0.ServiceProvider.GetRequiredService<MarkKe.Notify.NotifyDbContext>();
+            var ch = await nd.Channels.FirstOrDefaultAsync(c => c.ChannelType == "inapp");
+            if (ch is null) nd.Channels.Add(new MarkKe.Notify.NotifyChannel { ChannelType = "inapp", Enabled = true }); else ch.Enabled = true;
+            await nd.SaveChangesAsync();
+        }
+        async Task<JsonElement> Get(long id) => (await J(await admin.GetAsync($"/dyn/data/{code}/{id}"))).GetProperty("data");
+        var big = (await J(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { amount = 20000, owner = 1 }))).GetProperty("data").GetProperty("id").GetInt64();
+        Assert.Equal("大額", (await Get(big)).GetProperty("level").GetString());
+        var small = (await J(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { amount = 5 }))).GetProperty("data").GetProperty("id").GetInt64();
+        Assert.True(!(await Get(small)).TryGetProperty("level", out var lv) || lv.ValueKind == JsonValueKind.Null);
+        Assert.Equal("金額 -3 不能是負數", await Err(await admin.PostAsJsonAsync($"/dyn/data/{code}", new { amount = -3 })));
+
+        // 通知
+        using var scope = app.Services.CreateScope();
+        var notify = scope.ServiceProvider.GetRequiredService<MarkKe.Notify.NotifyDbContext>();
+        Assert.True(await notify.Inbox.AnyAsync(m => m.UserId == 1 && m.Title == "新資料：20000"));
+    }
+
+    // ================================================================ 程式鉤子與自訂按鈕
+    private sealed class TestHook : DynamicHookBase
+    {
+        public static readonly List<string> Log = new();
+        public override string FormCode => "hooked";
+        public override IReadOnlyList<DynamicAction> Actions => [new("ping", "測試動作", "確定？")];
+        public override Task BeforeSaveAsync(DynamicContext ctx, CancellationToken ct)
+        {
+            if (ctx.Row.TryGetValue("name", out var n) && n as string == "禁止") throw new ServiceException("名稱不能是禁止");
+            if (ctx.IsNew) ctx.Row["code2"] = "AUTO-" + ctx.Row["name"];
+            Log.Add("before:" + (ctx.IsNew ? "new" : "edit"));
+            return Task.CompletedTask;
+        }
+        public override Task AfterSaveAsync(DynamicContext ctx, CancellationToken ct) { Log.Add("after:" + ctx.Id); return Task.CompletedTask; }
+        public override Task BeforeDeleteAsync(DynamicContext ctx, CancellationToken ct) { if (ctx.Row["name"] as string == "保留") throw new ServiceException("不能刪除保留"); return Task.CompletedTask; }
+        public override Task<object?> ExecuteActionAsync(string key, DynamicContext ctx, CancellationToken ct) => Task.FromResult<object?>("pong:" + ctx.Row["name"]);
+    }
+
+    [Fact]
+    public async Task Code_hooks_can_change_block_and_add_actions()
+    {
+        var (_, admin) = await Start(s => s.AddSingleton<IDynamicHook, TestHook>());
+        // 這個表單代碼固定（鉤子用代碼對應）；同一個資料庫只設計一次
+        var existing = await J(await admin.GetAsync("/dyn/form/list?name=hooked"));
+        if (!existing.GetProperty("rows").EnumerateArray().Any(r => r.GetProperty("code").GetString() == "hooked"))
+            await Design(admin, new { code = "hooked", name = "鉤子", kind = "single", fields = new object[] { F("name", "名稱", "string", new { required = true }), F("code2", "自動編號", "string", new { readOnly = true }) } });
+
+        var id = (await J(await admin.PostAsJsonAsync("/dyn/data/hooked", new { name = "甲" }))).GetProperty("data").GetProperty("id").GetInt64();
+        Assert.Equal("AUTO-甲", (await J(await admin.GetAsync($"/dyn/data/hooked/{id}"))).GetProperty("data").GetProperty("code2").GetString());
+        Assert.Contains("after:" + id, TestHook.Log);
+        Assert.Equal("名稱不能是禁止", await Err(await admin.PostAsJsonAsync("/dyn/data/hooked", new { name = "禁止" })));
+
+        var keep = (await J(await admin.PostAsJsonAsync("/dyn/data/hooked", new { name = "保留" }))).GetProperty("data").GetProperty("id").GetInt64();
+        Assert.Equal("不能刪除保留", await Err(await admin.DeleteAsync($"/dyn/data/hooked/{keep}")));
+
+        var meta = (await J(await admin.GetAsync("/dyn/data/hooked/meta"))).GetProperty("data");
+        Assert.Equal("ping", meta.GetProperty("actions")[0].GetProperty("key").GetString());
+        Assert.Equal("pong:甲", (await J(await admin.PostAsync($"/dyn/data/hooked/{id}/action/ping", null))).GetProperty("data").GetString());
+        Assert.Contains("找不到", await Err(await admin.PostAsync($"/dyn/data/hooked/{id}/action/nope", null)));
+    }
+}

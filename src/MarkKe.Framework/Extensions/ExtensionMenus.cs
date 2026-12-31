@@ -18,6 +18,8 @@ public sealed class ExtensionMenu
     /// <summary>權限字串，例如 <c>crm:customer:list</c>。頁面與按鈕要填。</summary>
     public string? Perms { get; init; }
     public string Icon { get; init; } = "#";
+    /// <summary>路由參數（JSON 字串，例如 <c>{"code":"order"}</c>），頁面元件用 <c>route.query</c> 讀取。多個選單共用同一個元件時用。</summary>
+    public string? Query { get; init; }
     public int Order { get; init; } = 1;
     public List<ExtensionMenu> Children { get; init; } = new();
 }
@@ -66,7 +68,7 @@ public static class ExtensionMenus
             var menu = new SysMenu
             {
                 MenuName = node.Name, ParentId = parentId, OrderNum = node.Order, Path = node.Path, Component = node.Component ?? "",
-                Query = "", RouteName = "", IsFrame = 1, IsCache = 0, MenuType = node.Type, Visible = "0", Status = "0",
+                Query = node.Query ?? "", RouteName = "", IsFrame = 1, IsCache = 0, MenuType = node.Type, Visible = "0", Status = "0",
                 Perms = perms, Icon = node.Icon, CreateBy = "extension", CreateTime = DateTime.UtcNow, Remark = ""
             };
             db.SysMenus.Add(menu);
