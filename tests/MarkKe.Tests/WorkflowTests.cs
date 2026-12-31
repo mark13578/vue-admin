@@ -762,6 +762,46 @@ public class WorkflowTests : IClassFixture<ApiFactory>, IDisposable
         Assert.Equal(WfInstanceStatus.Approved, (await Inst(c, fresh.InstanceId)).Status);
     }
 
+    [Fact]
+    public async Task Phrases_and_signature_are_personal_and_the_report_summarises_flows_nodes_and_stuck_tasks()
+    {
+        var c = NewCtx();
+        var admin = await c.App.CreateAdminClientAsync2();
+
+        // 片語：去空白、去重、限制數量
+        Assert.Equal(200, (await J(await admin.PutAsJsonAsync("/wf/phrase/mine", new { phrases = new[] { " 同意 ", "同意", "請補附件", "" } }))).GetProperty("code").GetInt32());
+        Assert.Equal(["同意", "請補附件"], (await J(await admin.GetAsync("/wf/phrase/mine"))).GetProperty("data").EnumerateArray().Select(x => x.GetString()!).ToArray());
+        Assert.Contains("30", (await J(await admin.PutAsJsonAsync("/wf/phrase/mine", new { phrases = Enumerable.Range(0, 31).Select(n => "句" + n) }))).GetProperty("msg").GetString());
+
+        // 簽名：只收 PNG／JPEG 的 data URL，大小限制，可清除
+        Assert.Contains("PNG", (await J(await admin.PutAsJsonAsync("/wf/signature/mine", new { image = "data:text/html;base64,AAAA" }))).GetProperty("msg").GetString());
+        Assert.Contains("太大", (await J(await admin.PutAsJsonAsync("/wf/signature/mine", new { image = "data:image/png;base64," + new string('A', 300_000) }))).GetProperty("msg").GetString());
+        var png = "data:image/png;base64," + Convert.ToBase64String(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
+        Assert.Equal(200, (await J(await admin.PutAsJsonAsync("/wf/signature/mine", new { image = png }))).GetProperty("code").GetInt32());
+        Assert.Equal(png, (await J(await admin.GetAsync("/wf/signature/mine"))).GetProperty("data").GetString());
+
+        // 報表
+        var boss = await NewUser(c, "報表簽核", 103); var init = await NewUser(c, "報表起單", 103);
+        var node = Ap("a", "all", U(boss)); node.TimeoutHours = 1;
+        var code = await Publish(c, Chain(node));
+        var done = await Start(c, code, init); await Approve(c, done.InstanceId, boss);
+        var waiting = await Start(c, code, init);
+        await SetDue(c, (await Pending(c, waiting.InstanceId)).Single().TaskId);
+
+        var r = (await J(await admin.GetAsync($"/wf/report?code={code}"))).GetProperty("data");
+        Assert.Equal(2, r.GetProperty("total").GetInt32());
+        var flow = r.GetProperty("byFlow")[0];
+        Assert.Equal(1, flow.GetProperty("approved").GetInt32()); Assert.Equal(1, flow.GetProperty("running").GetInt32());
+        var n = r.GetProperty("byNode")[0];
+        Assert.Equal(2, n.GetProperty("tasks").GetInt32()); Assert.Equal(1, n.GetProperty("pending").GetInt32());
+        Assert.Equal(50.0, n.GetProperty("overdueRate").GetDouble());                                 // 一筆已過期限未處理
+        Assert.Equal(waiting.InstanceId, r.GetProperty("stuck")[0].GetProperty("instanceId").GetInt64());
+        Assert.Equal(1, r.GetProperty("byUser")[0].GetProperty("count").GetInt32());
+
+        var detail = (await J(await admin.GetAsync("/wf/instance/" + done.InstanceId))).GetProperty("data");
+        Assert.Equal(JsonValueKind.Object, detail.GetProperty("signatures").ValueKind);
+    }
+
     private static async Task<JsonElement> J(HttpResponseMessage r) => await r.Content.ReadFromJsonAsync<JsonElement>();
 }
 

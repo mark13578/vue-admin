@@ -24,6 +24,7 @@
             <DataEditor v-model="rows" />
           </div>
           <el-input v-model="comment" type="textarea" :rows="2" maxlength="300" show-word-limit placeholder="意見（選填；退回、否決建議填寫）" />
+          <div v-if="phrases.length" class="phr"><span class="hint">常用片語：</span><el-tag v-for="p in phrases" :key="p" size="small" effect="plain" class="ph" @click="comment = (comment ? comment + '；' : '') + p">{{ p }}</el-tag></div>
           <div class="btns">
             <template v-if="mine.kind === 'resubmit'">
               <el-button type="primary" :loading="busy" @click="act('resubmit')">重新送出</el-button>
@@ -60,6 +61,7 @@
     </div>
 
     <template #footer v-if="d">
+      <el-button icon="Printer" @click="print">列印</el-button>
       <el-button v-if="canWithdraw" type="warning" plain @click="withdraw">撤回</el-button>
       <el-button v-if="d.status === 'paused' && canResume" type="primary" plain @click="resumeOpen = true">恢復流程</el-button>
       <el-button @click="open = false">關閉</el-button>
@@ -90,7 +92,7 @@ import DataEditor from './DataEditor.vue'
 import TaskForm from '@/views/dynamic/TaskForm.vue'
 import { statusTag, TASK_STATUS, ACTION_TEXT, KIND_TEXT, toRows, fromRows, fmt } from './wfText'
 import { searchUsers } from './org'
-import { getInstance, actTask, withdrawInstance, resumeInstance } from '@/api/workflow'
+import { getInstance, actTask, withdrawInstance, resumeInstance, myPhrases } from '@/api/workflow'
 import useUserStore from '@/store/modules/user'
 
 const emit = defineEmits(['closed', 'changed'])
@@ -100,12 +102,39 @@ const open = ref(false); const loading = ref(false); const busy = ref(false)
 const d = ref(null); const comment = ref(''); const rows = ref([])
 const pickOpen = ref(false); const pickAction = ref(''); const picked = ref(null); const options = ref([])
 const resumeOpen = ref(false); const resumeUsers = ref([]); const taskFormRef = ref(null)
+const phrases = ref([])
+myPhrases().then(r => { phrases.value = r.data || [] }).catch(() => {})
 const isDyn = computed(() => !!d.value?.businessKey?.startsWith('dyn:'))
 
 const mine = computed(() => d.value?.tasks.find(t => t.assigneeId === user.id && t.status === 'pending' && d.value.status !== 'paused'))
 const canWithdraw = computed(() => d.value && d.value.initiatorId === user.id && ['running', 'returned', 'paused'].includes(d.value.status))
 const canResume = computed(() => user.permissions.includes('*:*:*') || user.permissions.includes('wf:instance:resume'))
 const logType = a => ({ approved: 'success', rejected: 'danger', withdrawn: 'info', returned: 'warning', returnPrevious: 'warning', returnInitiator: 'warning', reject: 'danger', pause: 'danger' }[a] || 'primary')
+
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+function print() {
+  const x = d.value
+  const w = window.open('', '_blank')
+  if (!w) return proxy.$modal.msgWarning('瀏覽器擋住了列印視窗，請允許彈出視窗')
+  const sig = uid => (x.signatures || {})[uid]
+  const data = Object.entries(x.data || {}).map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</td></tr>`).join('')
+  const done = x.tasks.filter(t => t.status !== 'cancelled' && t.status !== 'waiting' && t.kind !== 'resubmit')
+  const sign = done.map(t => `<tr><td>${esc(t.nodeName)}${t.kind === 'addsign' ? '（加簽）' : ''}</td><td>${esc(t.assignee)}${t.onBehalfOf ? '（代 ' + esc(t.onBehalfOf) + '）' : ''}</td><td>${esc(TASK_STATUS[t.status] || t.status)}</td><td>${esc(t.comment)}</td><td>${esc(fmt(t.finishTime))}</td><td class="sg">${t.status === 'approved' && sig(t.assigneeId) ? `<img src="${sig(t.assigneeId)}">` : ''}</td></tr>`).join('')
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(x.title)}</title><style>
+    body{font-family:"Microsoft JhengHei",sans-serif;margin:24px;color:#222}h1{font-size:20px;text-align:center;margin:0 0 4px}.sub{text-align:center;color:#666;margin-bottom:14px;font-size:13px}
+    table{width:100%;border-collapse:collapse;margin-bottom:14px;font-size:13px}th,td{border:1px solid #888;padding:6px 8px;text-align:left;vertical-align:middle}th{background:#f2f2f2;width:120px}
+    .h th{width:auto;text-align:center}.sg{width:110px;height:48px;text-align:center}.sg img{max-height:44px;max-width:100px}h2{font-size:15px;margin:14px 0 6px}
+    @media print{body{margin:8mm}}.phr { margin-top: 6px }
+.ph { cursor: pointer; margin-right: 6px }
+</style></head><body>
+    <h1>${esc(x.definitionName)}</h1><div class="sub">單號 ${esc(x.docNo || x.instanceId)}　列印時間 ${esc(new Date().toLocaleString())}</div>
+    <table><tr><th>標題</th><td colspan="3">${esc(x.title)}</td></tr><tr><th>起單人</th><td>${esc(x.initiator)}</td><th>起單時間</th><td>${esc(fmt(x.startTime))}</td></tr>
+    <tr><th>狀態</th><td>${esc(statusTag(x.status).text)}</td><th>結束時間</th><td>${esc(fmt(x.endTime)) || '—'}</td></tr></table>
+    ${data ? `<h2>表單資料</h2><table>${data}</table>` : ''}
+    <h2>簽核紀錄</h2><table class="h"><tr><th>關卡</th><th>簽核人</th><th>結果</th><th>意見</th><th>時間</th><th>簽名</th></tr>${sign}</table>
+    <script>window.onload=function(){window.print()}<\/script></body></html>`)
+  w.document.close()
+}
 
 async function show(id) {
   open.value = true

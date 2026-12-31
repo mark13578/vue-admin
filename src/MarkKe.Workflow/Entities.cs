@@ -143,3 +143,22 @@ public class WfDelegation : WfEntity
     [Column("enabled")] public bool Enabled { get; set; } = true;
     [Column("remark"), MaxLength(200)] public string? Remark { get; set; }
 }
+
+/// <summary>個人常用的簽核意見片語。</summary>
+[Table("wf_phrase")]
+public class WfPhrase : WfEntity
+{
+    [Key, Column("phrase_id")] public long PhraseId { get; set; }
+    [Column("user_id")] public long UserId { get; set; }
+    [Column("text"), MaxLength(200)] public string Text { get; set; } = "";
+    [Column("sort_no")] public int SortNo { get; set; }
+}
+
+/// <summary>個人簽名／電子章圖片（PNG 或 JPEG，data URL，限 200 KB），列印簽核單時顯示。</summary>
+[Table("wf_signature")]
+public class WfSignature : WfEntity
+{
+    [Key, Column("signature_id")] public long SignatureId { get; set; }
+    [Column("user_id")] public long UserId { get; set; }
+    [Column("image_data")] public string ImageData { get; set; } = "";
+}

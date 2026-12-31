@@ -26,3 +26,8 @@ export function openTaskCount(userId) { return request({ url: '/wf/task/count/' 
 export function myDelegations() { return request({ url: '/wf/delegation/mine', method: 'get' }) }
 export function saveDelegation(data) { return request({ url: '/wf/delegation', method: 'post', data }) }
 export function delDelegation(id) { return request({ url: '/wf/delegation/' + id, method: 'delete' }) }
+export function myPhrases() { return request({ url: '/wf/phrase/mine', method: 'get' }) }
+export function savePhrases(phrases) { return request({ url: '/wf/phrase/mine', method: 'put', data: { phrases } }) }
+export function mySignature() { return request({ url: '/wf/signature/mine', method: 'get' }) }
+export function saveSignature(image) { return request({ url: '/wf/signature/mine', method: 'put', data: { image } }) }
+export function wfReport(params) { return request({ url: '/wf/report', method: 'get', params }) }

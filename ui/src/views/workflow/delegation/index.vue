@@ -11,6 +11,18 @@
       <el-table-column label="操作" width="140"><template #default="{ row }"><el-button link type="primary" icon="Edit" @click="edit(row)">修改</el-button><el-button link type="danger" icon="Delete" @click="remove(row)">刪除</el-button></template></el-table-column>
     </el-table>
 
+    <el-divider content-position="left">常用意見片語</el-divider>
+    <div class="hint" style="margin-bottom: 8px">處理待辦時可一鍵帶入意見欄。最多 30 句，每句 200 字內。</div>
+    <div style="margin-bottom: 8px"><el-tag v-for="(p, i) in phrases" :key="i" closable style="margin: 0 6px 6px 0" @close="phrases.splice(i, 1)">{{ p }}</el-tag></div>
+    <el-input v-model="newPhrase" placeholder="輸入片語後按 Enter 或「加入」" style="width: 360px" maxlength="200" @keyup.enter="addPhrase" /><el-button style="margin-left: 8px" @click="addPhrase">加入</el-button>
+    <el-button type="primary" plain @click="storePhrases">儲存片語</el-button>
+
+    <el-divider content-position="left">簽名／電子章</el-divider>
+    <div class="hint" style="margin-bottom: 8px">PNG 或 JPEG，200 KB 以內（建議透明背景）。只在列印簽核單時，顯示在你「同意」的那一列。</div>
+    <img v-if="signature" :src="signature" style="max-height: 80px; border: 1px dashed #ccc; padding: 4px; display: block; margin-bottom: 8px" />
+    <el-upload :show-file-list="false" accept="image/png,image/jpeg" :auto-upload="false" :on-change="pickSignature"><el-button icon="Upload">選擇圖片</el-button></el-upload>
+    <el-button v-if="signature" type="danger" link style="margin-left: 8px" @click="clearSignature">清除</el-button>
+
     <el-dialog v-model="open" :title="form.delegationId ? '修改代理' : '新增代理'" width="480px" append-to-body>
       <el-form :model="form" label-width="90px">
         <el-form-item label="代理人"><el-select v-model="form.delegateId" filterable remote :remote-method="search" placeholder="輸入帳號搜尋" style="width: 100%"><el-option v-for="u in users" :key="u.userId" :label="`${u.nickName}（${u.userName}）`" :value="u.userId" /></el-select></el-form-item>
@@ -26,7 +38,7 @@
 
 <script setup name="WfDelegation">
 import { ref, reactive, getCurrentInstance } from 'vue'
-import { myDelegations, saveDelegation, delDelegation, startable } from '@/api/workflow'
+import { myDelegations, saveDelegation, delDelegation, startable, myPhrases, savePhrases, mySignature, saveSignature } from '@/api/workflow'
 import { searchUsers } from '../components/org'
 import { fmt } from '../components/wfText'
 
@@ -51,4 +63,16 @@ async function save() {
 }
 function remove(r) { proxy.$modal.confirm('確定刪除這筆代理設定？').then(() => delDelegation(r.delegationId)).then(() => { load(); proxy.$modal.msgSuccess('已刪除') }) }
 load()
+
+const phrases = ref([]); const newPhrase = ref(''); const signature = ref(null)
+myPhrases().then(r => { phrases.value = r.data || [] }); mySignature().then(r => { signature.value = r.data })
+function addPhrase() { const v = newPhrase.value.trim(); if (v && !phrases.value.includes(v)) phrases.value.push(v); newPhrase.value = '' }
+async function storePhrases() { await savePhrases(phrases.value); proxy.$modal.msgSuccess('已儲存') }
+function pickSignature(f) {
+  if (f.raw.size > 200 * 1024) return proxy.$modal.msgWarning('圖片請小於 200 KB')
+  const rd = new FileReader()
+  rd.onload = async () => { await saveSignature(rd.result); signature.value = rd.result; proxy.$modal.msgSuccess('已儲存') }
+  rd.readAsDataURL(f.raw)
+}
+async function clearSignature() { await saveSignature(null); signature.value = null }
 </script>

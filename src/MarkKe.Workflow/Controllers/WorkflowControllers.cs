@@ -284,6 +284,93 @@ public class WfInstanceController : WorkflowControllerBase
     public async Task<IActionResult> OpenCount(long userId)
         => Ok(AjaxResult.Success("操作成功", await _db.Tasks.CountAsync(t => t.AssigneeId == userId && (t.Status == "pending" || t.Status == "waiting"))));
 
+    // ---- 意見片語與簽名（每個人管理自己的）
+    [HttpGet("phrase/mine")]
+    public async Task<IActionResult> MyPhrases() { var me = MyUserId; return Ok(AjaxResult.Success("操作成功", await _db.Phrases.AsNoTracking().Where(p => p.UserId == me).OrderBy(p => p.SortNo).ThenBy(p => p.PhraseId).Select(p => p.Text).ToListAsync())); }
+
+    public class PhrasesBody { public List<string> Phrases { get; set; } = new(); }
+    [HttpPut("phrase/mine")]
+    public async Task<IActionResult> SavePhrases([FromBody] PhrasesBody b)
+    {
+        var me = MyUserId;
+        var list = b.Phrases.Select(x => (x ?? "").Trim()).Where(x => x.Length > 0).Distinct().ToList();
+        if (list.Count > 30) throw new ServiceException("最多 30 句");
+        if (list.Any(x => x.Length > 200)) throw new ServiceException("每句最長 200 字");
+        _db.Phrases.RemoveRange(await _db.Phrases.Where(p => p.UserId == me).ToListAsync());
+        for (var i = 0; i < list.Count; i++) _db.Phrases.Add(new WfPhrase { UserId = me, Text = list[i], SortNo = i });
+        await _db.SaveChangesAsync();
+        return Ok(AjaxResult.Success());
+    }
+
+    [HttpGet("signature/mine")]
+    public async Task<IActionResult> MySignature() { var me = MyUserId; return Ok(AjaxResult.Success("操作成功", await _db.Signatures.AsNoTracking().Where(s => s.UserId == me).Select(s => s.ImageData).FirstOrDefaultAsync())); }
+
+    public class SignatureBody { public string? Image { get; set; } }
+    [HttpPut("signature/mine")]
+    public async Task<IActionResult> SaveSignature([FromBody] SignatureBody b)
+    {
+        var me = MyUserId;
+        var row = await _db.Signatures.FirstOrDefaultAsync(s => s.UserId == me);
+        if (string.IsNullOrWhiteSpace(b.Image)) { if (row is not null) _db.Signatures.Remove(row); await _db.SaveChangesAsync(); return Ok(AjaxResult.Success()); }
+        if (!(b.Image.StartsWith("data:image/png;base64,") || b.Image.StartsWith("data:image/jpeg;base64,"))) throw new ServiceException("簽名圖片只能是 PNG 或 JPEG");
+        if (b.Image.Length > 280_000) throw new ServiceException("簽名圖片太大，請縮小到 200 KB 以內");
+        try { Convert.FromBase64String(b.Image[(b.Image.IndexOf(',') + 1)..]); } catch (FormatException) { throw new ServiceException("簽名圖片資料不正確"); }
+        if (row is null) _db.Signatures.Add(new WfSignature { UserId = me, ImageData = b.Image }); else row.ImageData = b.Image;
+        await _db.SaveChangesAsync();
+        return Ok(AjaxResult.Success());
+    }
+
+    // ---- 簽核報表
+    /// <summary>期間內（依起單時間）的單據統計：各流程件數與平均簽核時數、各關卡平均處理時數與逾時率、目前卡最久的待辦。</summary>
+    [RequirePermission("wf:report:list")]
+    [HttpGet("report")]
+    public async Task<IActionResult> Report([FromQuery] DateTime? from, [FromQuery] DateTime? to, [FromQuery] string? code)
+    {
+        var start = (from ?? DateTime.UtcNow.AddDays(-30)).ToUniversalTime(); var end = (to ?? DateTime.UtcNow.AddDays(1)).ToUniversalTime();
+        var iq = _db.Instances.AsNoTracking().Where(i => i.StartTime >= start && i.StartTime < end);
+        if (!string.IsNullOrWhiteSpace(code)) iq = iq.Where(i => i.DefinitionCode == code);
+        var insts = await iq.Take(50000).Select(i => new { i.InstanceId, i.DefinitionCode, i.DefinitionName, i.Status, i.StartTime, i.EndTime }).ToListAsync();
+        var ids = insts.Select(i => i.InstanceId).ToList();
+        var tasks = ids.Count == 0 ? [] : await _db.Tasks.AsNoTracking().Where(t => ids.Contains(t.InstanceId) && t.Kind != "resubmit" && t.Status != "cancelled" && t.Status != "waiting").Select(t => new { t.TaskId, t.InstanceId, t.NodeName, t.AssigneeId, t.Status, t.CreateTime, t.FinishTime, t.DueTime }).ToListAsync();
+        var now = DateTime.UtcNow;
+        double Hours(DateTime? a, DateTime? b) => a is null || b is null ? 0 : Math.Max(0, (b.Value - a.Value).TotalHours);
+
+        var byFlow = insts.GroupBy(i => new { i.DefinitionCode, i.DefinitionName }).Select(g => new
+        {
+            code = g.Key.DefinitionCode, name = g.Key.DefinitionName, total = g.Count(),
+            approved = g.Count(i => i.Status == "approved"), rejected = g.Count(i => i.Status == "rejected"), running = g.Count(i => i.Status is "running" or "paused" or "returned"), withdrawn = g.Count(i => i.Status == "withdrawn"),
+            avgHours = Math.Round(g.Where(i => i.Status == "approved" && i.EndTime != null).Select(i => Hours(i.StartTime, i.EndTime)).DefaultIfEmpty(0).Average(), 1)
+        }).OrderByDescending(x => x.total).ToList();
+
+        var defOf = insts.ToDictionary(i => i.InstanceId, i => i.DefinitionName);
+        var byNode = tasks.GroupBy(t => new { Flow = defOf[t.InstanceId], t.NodeName }).Select(g =>
+        {
+            var done = g.Where(t => t.Status != "pending").ToList();
+            var withDue = g.Where(t => t.DueTime != null).ToList();
+            var overdue = withDue.Count(t => (t.FinishTime ?? now) > t.DueTime);
+            return new
+            {
+                flow = g.Key.Flow, node = g.Key.NodeName, tasks = g.Count(), pending = g.Count(t => t.Status == "pending"),
+                avgHours = Math.Round(done.Select(t => Hours(t.CreateTime, t.FinishTime)).DefaultIfEmpty(0).Average(), 1),
+                overdueRate = withDue.Count == 0 ? (double?)null : Math.Round(overdue * 100.0 / withDue.Count, 1)
+            };
+        }).OrderByDescending(x => x.avgHours).ToList();
+
+        var stuck = tasks.Where(t => t.Status == "pending").OrderBy(t => t.CreateTime).Take(10).ToList();
+        var titles = await _db.Instances.AsNoTracking().Where(i => stuck.Select(s => s.InstanceId).Contains(i.InstanceId)).ToDictionaryAsync(i => i.InstanceId, i => new { i.Title, i.DocNo });
+        var uids = stuck.Select(s => s.AssigneeId).Distinct().ToList();
+        var names = await _core.SysUsers.AsNoTracking().Where(u => uids.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.NickName);
+        var stuckRows = stuck.Select(s => new { s.InstanceId, docNo = titles[s.InstanceId].DocNo, title = titles[s.InstanceId].Title, node = s.NodeName, assignee = names.GetValueOrDefault(s.AssigneeId, ""), waitingHours = Math.Round(Hours(s.CreateTime, now), 1) }).ToList();
+
+        // 處理人排行：已處理件數與平均處理時數
+        var byUserRaw = tasks.Where(t => t.Status != "pending").GroupBy(t => t.AssigneeId).Select(g => new { userId = g.Key, count = g.Count(), avgHours = Math.Round(g.Select(t => Hours(t.CreateTime, t.FinishTime)).Average(), 1) }).OrderByDescending(x => x.count).Take(10).ToList();
+        var uids2 = byUserRaw.Select(x => x.userId).ToList();
+        var names2 = await _core.SysUsers.AsNoTracking().Where(u => uids2.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.NickName);
+        var byUser = byUserRaw.Select(x => new { user = names2.GetValueOrDefault(x.userId, ""), x.count, x.avgHours }).ToList();
+
+        return Ok(AjaxResult.Success("操作成功", new { total = insts.Count, byFlow, byNode, stuck = stuckRows, byUser }));
+    }
+
     // ---- 代理人設定（每個人管理自己的）
     public class DelegationBody { public long? DelegationId { get; set; } public long DelegateId { get; set; } public DateTime StartTime { get; set; } public DateTime EndTime { get; set; } public string? DefinitionCode { get; set; } public bool Enabled { get; set; } = true; public string? Remark { get; set; } }
 
@@ -342,6 +429,7 @@ public class WfInstanceController : WorkflowControllerBase
         {
             i.InstanceId, i.DocNo, i.Title, i.DefinitionCode, i.DefinitionName, i.Version, i.BusinessKey, i.Status, i.PauseReason, i.StartTime, i.EndTime, i.InitiatorId, initiator = N(i.InitiatorId),
             data = filteredData,
+            signatures = await _db.Signatures.AsNoTracking().Where(s => ids.Contains(s.UserId)).ToDictionaryAsync(s => s.UserId, s => s.ImageData),
             tasks = tasks.Select(t => new { t.TaskId, t.NodeId, t.NodeName, t.AssigneeId, assignee = N(t.AssigneeId), onBehalfOf = t.OriginalAssigneeId is { } o ? N(o) : null, t.Kind, t.Status, t.Action, t.Comment, t.CreateTime, t.DueTime, t.FinishTime }),
             logs = logs.Select(l => new { l.LogId, l.NodeName, l.UserId, user = N(l.UserId), l.Action, l.Comment, l.CreateTime })
         }));
